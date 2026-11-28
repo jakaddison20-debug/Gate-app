@@ -8132,6 +8132,151 @@ function RaceStageComplete({base,splits,courseStages,stageIndex,totalStages,isLa
 }
 
 // Race complete (Race mode)
+// ── Race day results: podium, overall standings, your place on each stage, and your whole day
+const ordinal=n=>{const s=["th","st","nd","rd"],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);};
+const hhmm=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+const durTxt=ms=>{const m=Math.round(ms/60000);return m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m} min`;};
+function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
+  const [tab,setTab]=useState("overall");
+  const [res,setRes]=useState(null);
+  const [finishedAt]=useState(()=>Date.now());
+  const myTotal=splits.reduce((a,s)=>a+s.time,0);
+  useEffect(()=>{
+    (async()=>{
+      const{data}=await supabase.from('course_results').select('user_id,total_time_ms,splits').eq('course_id',course.id);
+      const rows=[...(data||[]),{user_id:user.id,total_time_ms:myTotal,splits:splits.map(s=>({stage_id:s.stageId,time_ms:s.time}))}]; // this run, even if it hasn't uploaded yet
+      const best={},stageBest={};
+      rows.forEach(r=>{
+        if(!best[r.user_id]||r.total_time_ms<best[r.user_id])best[r.user_id]=r.total_time_ms;
+        (Array.isArray(r.splits)?r.splits:[]).forEach(x=>{if(!x||x.time_ms==null)return;const k=String(x.stage_id);stageBest[k]=stageBest[k]||{};if(!stageBest[k][r.user_id]||x.time_ms<stageBest[k][r.user_id])stageBest[k][r.user_id]=x.time_ms;});
+      });
+      const ids=Object.keys(best);
+      const{data:profs}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);
+      const who={};(profs||[]).forEach(p=>{who[p.id]=p;});
+      const nm=id=>id===user.id?"You":((who[id]&&who[id].display_name)||"Rider");
+      const overall=ids.map(id=>({id,name:nm(id),avatar:who[id]?.avatar_url||null,time:best[id]})).sort((a,b)=>a.time-b.time);
+      const stagesOut=courseStages.map((st,i)=>{
+        const b=stageBest[String(st.id)]||{};const mine=splits[i]?splits[i].time:null;
+        if(mine!=null&&(!b[user.id]||mine<b[user.id]))b[user.id]=mine;
+        const board=Object.keys(b).map(id=>({id,time:b[id]})).sort((x,y)=>x.time-y.time);
+        const pos=board.findIndex(x=>x.id===user.id)+1;
+        const w=board[0],second=board[1];
+        return{stage:st,mine,pos,winner:w?{name:nm(w.id),time:w.time,me:w.id===user.id}:null,gap:mine==null||!w?null:(w.id===user.id?(second?mine-second.time:null):mine-w.time)};
+      });
+      setRes({overall,stages:stagesOut});
+    })();
+  },[]);
+  const me=res?res.overall.findIndex(r=>r.id===user.id):-1;
+  const n=res?res.overall.length:0;
+  const pill=!res||n<2?null:(me===0?myTotal-res.overall[1].time:myTotal-res.overall[0].time);
+  const diffCol=st=>(DIFFICULTIES.find(x=>x.val===st.difficulty)||DIFFICULTIES[0]).color;
+  const lab=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"18px 0 10px"}}>{t}</div>;
+  const row=(key,left,body,right,isMe)=>(
+    <div key={key} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:isMe?C.orangeL:"white",borderRadius:10,marginBottom:6,border:`1px solid ${isMe?C.orange:C.border}`}}>
+      <div style={{width:34,flexShrink:0}}>{left}</div>
+      <div style={{flex:1,minWidth:0}}>{body}</div>
+      <div style={{textAlign:"right"}}>{right}</div>
+    </div>
+  );
+  // the day: transfers + stages
+  const tr=(day&&day.transfers)||[];
+  const startTs=day&&day.started?Date.parse(day.started):null;
+  const stageLen=courseStages.reduce((a,s)=>a+stageLengthM(s),0);
+  const dist=tr.reduce((a,t)=>a+(t.dist_m||0),0)+stageLen;
+  const climbs=tr.filter(t=>t.climb_m!=null);
+  const climb=climbs.length?climbs.reduce((a,t)=>a+t.climb_m,0):null;
+  const out=startTs?finishedAt-startTs:null;
+  const moving=tr.reduce((a,t)=>a+(t.moving_ms||0),0)+myTotal;
+  const tops=splits.map(s=>s.top).filter(v=>v);
+  const doneStops=((day&&day.stopsDone)||[]).map(i=>(course.feedStops||[])[i]).filter(Boolean).map(f=>({...f,to:feedStopLeg(f,courseStages)}));
+  const conn=(k,t,feed)=>(
+    <div key={"c"+k} style={{display:"flex",gap:12,padding:"2px 12px"}}>
+      <div style={{width:34,display:"flex",justifyContent:"center",flexShrink:0}}><div style={{borderLeft:"2px dashed #C4C4C4",minHeight:"100%"}}/></div>
+      <div style={{flex:1,minWidth:0,padding:"10px 0",display:"flex",alignItems:"center",gap:10}}>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:600,color:"#4A4A4A"}}>Ride to Stage {k+1}</div>
+          <div style={{fontSize:11.5,color:C.muted}}>{t?`${formatDist(t.dist_m||0)}${t.climb_m!=null?` · ${t.climb_m} m up`:""}`:"Not recorded"}</div>
+          {feed.map((f,j)=><div key={j} style={{marginTop:4,display:"inline-flex",background:"#FFF8E7",border:"1px solid #FDE7B0",color:"#9A6B00",borderRadius:8,padding:"4px 8px",fontSize:11.5,fontWeight:600,marginRight:6}}>Feed stop · {f.name}</div>)}
+        </div>
+        {t&&<div style={{fontSize:13,fontWeight:700,color:"#4A4A4A",whiteSpace:"nowrap"}}>{durTxt(t.ms)}</div>}
+      </div>
+    </div>
+  );
+  const end=(col,label,sub)=><div style={{display:"flex",alignItems:"center",gap:12,padding:"8px 12px"}}><div style={{width:34,display:"flex",justifyContent:"center",flexShrink:0}}><div style={{width:12,height:12,borderRadius:"50%",background:col}}/></div><span style={{fontSize:13,fontWeight:700,color:C.text}}>{label}</span><span style={{fontSize:12,color:C.muted}}>{sub}</span></div>;
+  const podCol=(r,pos)=>{if(!r)return null;const ring=pos===1?"#C9A227":"#AEB2B8",size=pos===1?60:48,h=pos===1?118:pos===2?84:64;return(
+    <div key={pos} style={{display:"flex",flexDirection:"column",alignItems:"center"}}>
+      <div style={{borderRadius:"50%",border:`3px solid ${ring}`,marginBottom:8,lineHeight:0}}><Avatar size={size} url={r.avatar}/></div>
+      <div style={{fontSize:14,fontWeight:r.id===user.id?700:500,color:C.text,maxWidth:100,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+      <div style={{fontSize:12,color:C.muted,margin:"2px 0 10px",fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+      <div style={{width:100,height:h,background:pos===1?"#FFFBEB":C.surface,border:`1px solid ${pos===1?"#F3E3B0":C.border}`,borderBottom:"none",borderRadius:"12px 12px 0 0",display:"flex",alignItems:"center",justifyContent:"center"}}><PositionBadge pos={pos} size={pos===1?40:32}/></div>
+    </div>
+  );};
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:100,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top, 0px) + 14px) 16px 10px",borderBottom:`1px solid ${C.border}`}}>
+        <div style={{fontSize:16,fontWeight:700,color:C.text}}>{course.name}</div>
+        <div style={{fontSize:12,color:C.muted}}>Results · {new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})} · {courseStages.length} stages</div>
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        {!res?<div style={{padding:60,textAlign:"center",color:C.muted,fontSize:13}}>Loading results…</div>:<>
+          <div style={{padding:"18px 20px 10px",textAlign:"center"}}>
+            <div style={{fontSize:28,fontWeight:800,color:C.text,marginBottom:4}}>{n<2?"Course complete":`You finished ${ordinal(me+1)}`}</div>
+            <div style={{fontSize:14,color:C.muted,marginBottom:pill!=null?10:0}}>{n<2?`First on this course · ${formatTime(myTotal)}`:`of ${n} riders · ${formatTime(myTotal)}`}</div>
+            {pill!=null&&<H2hPill d={pill}/>}
+          </div>
+          <div style={{display:"flex",justifyContent:"center",alignItems:"flex-end",gap:6,padding:"8px 16px 0",borderBottom:`1px solid ${C.border}`}}>
+            {podCol(res.overall[1],2)}{podCol(res.overall[0],1)}{podCol(res.overall[2],3)}
+          </div>
+          <div style={{position:"sticky",top:0,zIndex:4,background:"#fff",padding:"14px 14px 10px"}}>
+            <LbSeg full value={tab} onChange={setTab} options={[{val:"overall",label:"Overall"},{val:"stages",label:"Stages"},{val:"day",label:"Your day"}]}/>
+          </div>
+          <div style={{padding:"0 14px 16px"}}>
+            {tab==="overall"&&<>
+              {res.overall.map((r,i)=>row(r.id,<PositionBadge pos={i+1} size={30}/>,
+                <div style={{display:"flex",alignItems:"center",gap:10}}><Avatar size={32} url={r.avatar}/><div style={{fontSize:13,fontWeight:r.id===user.id?700:500,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div></div>,
+                <><div style={{fontSize:15,fontWeight:700,color:r.id===user.id?C.orange:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>{i>0&&<div style={{display:"flex",alignItems:"center",justifyContent:"flex-end",gap:3,marginTop:2}}><svg width="7" height="7" viewBox="0 0 10 10"><path d="M1 1 L9 1 L5 9 Z" fill={C.muted}/></svg><span style={{fontSize:10,color:C.muted,fontWeight:700}}>+{((r.time-res.overall[0].time)/1000).toFixed(2)}</span></div>}</>,
+                r.id===user.id))}
+              <div style={{fontSize:12,color:C.muted,textAlign:"center",marginTop:6}}>Best full run from each rider on this course</div>
+            </>}
+            {tab==="stages"&&<>
+              {res.stages.map((x,i)=>row(i,x.pos?<PositionBadge pos={x.pos} size={30}/>:null,
+                <><div style={{display:"flex",alignItems:"center",gap:7,fontSize:13,fontWeight:600,color:C.text}}><DifficultyDiamond color={diffCol(x.stage)} size={12}/><span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{i+1} · {x.stage.name}</span></div>
+                <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{x.winner&&x.winner.me?"Fastest on the course":x.winner?`Winner: ${x.winner.name} ${formatTime(x.winner.time)}`:""}</div></>,
+                <><div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{x.mine!=null?formatTime(x.mine):"—"}</div>{x.gap!=null&&<div style={{marginTop:4}}><H2hPill d={x.gap}/></div>}</>,false))}
+              <div style={{fontSize:12,color:C.muted,textAlign:"center",marginTop:6}}>Your place on each stage · gap to the stage winner</div>
+            </>}
+            {tab==="day"&&<>
+              <div style={{marginTop:4}}><CourseStagesMap courseStages={courseStages}/></div>
+              <div style={{marginTop:12,border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+                {[[formatDist(dist),"Distance"],[climb!=null?`${climb} m`:"—","Climbing"],[out!=null?durTxt(out):"—","Out on the hill"]].map(([v,l],i)=>(
+                  <div key={l} style={{padding:"12px 8px",textAlign:"center",borderLeft:i?`1px solid ${C.border}`:"none"}}><div style={{fontSize:18,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,color:C.muted,fontWeight:600}}>{l}</div></div>
+                ))}
+              </div>
+              <div style={{display:"flex",justifyContent:"space-around",marginTop:10,fontSize:12.5,color:C.muted}}>
+                <span>Moving <b style={{color:C.text}}>{durTxt(moving)}</b></span>
+                {out!=null&&<span>Stopped <b style={{color:C.text}}>{durTxt(Math.max(0,out-moving))}</b></span>}
+                {tops.length>0&&<span>Top <b style={{color:C.text}}>{Math.round(Math.max(...tops))} mph</b></span>}
+              </div>
+              {lab("Your day")}
+              {startTs&&end("#C4C4C4","Set off",hhmm(startTs))}
+              {courseStages.map((st,k)=>{const t=tr.find(x=>x.to===k);const sr=res.stages[k];return(
+                <div key={k}>
+                  {conn(k,t,doneStops.filter(f=>f.to===k))}
+                  {row("s"+k,sr&&sr.pos?<PositionBadge pos={sr.pos} size={30}/>:null,<div style={{display:"flex",alignItems:"center",gap:7,fontSize:13,fontWeight:600,color:C.text}}><DifficultyDiamond color={diffCol(st)} size={12}/><span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>Stage {k+1} · {st.name}</span></div>,<div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{splits[k]?formatTime(splits[k].time):"—"}</div>,false)}
+                </div>
+              );})}
+              {end("#16A34A","Finished",`${hhmm(finishedAt)}${out!=null?` · ${durTxt(out)} out on the hill`:""}`)}
+            </>}
+          </div>
+        </>}
+      </div>
+      <SavedOnPhoneBox cid={savedCid} style={{margin:"0 20px 12px"}}/>
+      <H2hSaveStrip live={liveChallenges} count={addedRuns}/>
+      <RaceNextBtn onClick={onDone}>Done</RaceNextBtn>
+    </div>
+  );
+}
+
 function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,liveChallenges,addedRuns,savedCid}){
   const total=splits.reduce((a,s)=>a+s.time,0);
   const prevTotal=totalStages>1?(base.courseBest===undefined?null:base.courseBest):(base.stageBest[splits[0].stageId]??null);
@@ -8376,7 +8521,7 @@ const startCountdown=(crossTs=null)=>{endLeg(crossTs||Date.now());playBeep(880,1
 playBeep(440,250);
 clearInterval(timerRef.current);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=null;
 const finalTime=Math.round(crossTs?Math.max(0,crossTs-startTimeRef.current):timerMsRef.current);  
-const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid};
+const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})()};
 setSplits(prev=>[...prev,newSplit]);
 // Mashup: update best per stage
 if(isMashup){
@@ -8861,6 +9006,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
   if(phase==="done"){
     const finalTotal=isPractice?null:isMashup?mashupTotal:splits.reduce((a,s)=>a+s.time,0);
     const saveRaceResults=async()=>{if(!isMashup&&!isPractice){if(!courseSavedRef.current)await saveCourseRun();try{localStorage.removeItem(progressKey);}catch(e){}onFinish();return;}if(totalStages>1){const{error}=await supabase.from('course_results').insert({course_id:course.id,user_id:user.id,total_time_ms:finalTotal,mode:course.mode});if(error){alert("Couldn't save course result: "+error.message);}else{logEvent(user.id,'course_finish',`finished ${course.name} · ${formatTime(finalTotal)}`,null,{course_id:course.id,total_time_ms:finalTotal,stage_count:totalStages}).then(()=>onActivity&&onActivity());}}try{localStorage.removeItem(progressKey);}catch(e){}onFinish();};
+    if(!isPractice&&!isMashup&&totalStages>1)return <CourseResults course={course} courseStages={courseStages} splits={splits} user={user} day={dayRef.current} savedCid={courseCid} liveChallenges={liveChallenges} addedRuns={addedRuns} onDone={saveRaceResults}/>;
     if(!isPractice&&!isMashup)return <RaceComplete base={raceBase.current} course={course} splits={splits} courseStages={courseStages} totalStages={totalStages} onSave={saveRaceResults} user={user} liveChallenges={liveChallenges} addedRuns={addedRuns} savedCid={courseCid}/>;
     const headerBg=isPractice?"#15803D":isMashup?C.blue:C.orange;
     return(
