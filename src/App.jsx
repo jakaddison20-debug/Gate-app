@@ -7743,12 +7743,85 @@ function CourseStagePickerMap({stages,selectedIds,onToggle}){
     </div>
   );
 }
+// ── Feed stops: pinned on a course by its creator, riders get a nudge when they reach one
+const GEL_PATHS='<g transform="rotate(38 12 12) translate(12 12) scale(1.02) translate(-12 -12)"><path d="M8 21.8V6.2L7.3 2.4h3.9l1.3 2.4 1.4-2.4h3.7l-.6 3.8v15.6z"/><path d="M8 9.2h9"/><path d="M8 18.8h9"/></g>';
+function feedPinEl(){const el=document.createElement('div');el.style.cssText='width:30px;height:30px;border-radius:9px;background:#F59E0B;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);border:2px solid #fff;';el.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+GEL_PATHS+'</svg>';return el;}
+// which ride a stop is on: the transfer (finish of stage k-1 → start of stage k) it sits closest to. Returns k (0-based stage it leads to)
+function feedStopLeg(p,courseStages){
+  if(!courseStages||courseStages.length<2)return 0;
+  const segD=(a,b)=>{const kx=111320*Math.cos(p.lat*Math.PI/180),ky=110540;const ax=(a.lng-p.lng)*kx,ay=(a.lat-p.lat)*ky,bx=(b.lng-p.lng)*kx,by=(b.lat-p.lat)*ky;const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;const t=l2?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/l2)):0;const x=ax+t*dx,y=ay+t*dy;return Math.sqrt(x*x+y*y);};
+  let best=1,bd=Infinity;
+  for(let k=1;k<courseStages.length;k++){const a=courseStages[k-1],b=courseStages[k];if(!a||!b||!a.finish||!b.start)continue;const d=segD(a.finish,b.start);if(d<bd){bd=d;best=k;}}
+  return best;
+}
+function FeedStopPicker({courseStages,onAdd,onCancel}){
+  const box=useRef(null),map=useRef(null);
+  const [name,setName]=useState("");
+  useEffect(()=>{
+    const token=import.meta.env.VITE_MAPBOX_TOKEN;if(!token)return;
+    import('https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js').then(()=>{
+      const mapboxgl=window.mapboxgl;mapboxgl.accessToken=token;
+      const pts=[];courseStages.forEach(st=>{const cs=st.line_coords&&st.line_coords.length>1?st.line_coords:[st.start,st.finish];cs.forEach(c=>pts.push([c.lng,c.lat]));});
+      const opts={container:box.current,style:'mapbox://styles/mapbox/outdoors-v12'};
+      if(pts.length){const la=pts.map(p=>p[1]),ln=pts.map(p=>p[0]);opts.bounds=[[Math.min(...ln),Math.min(...la)],[Math.max(...ln),Math.max(...la)]];opts.fitBoundsOptions={padding:50};}else{opts.center=[DEFAULT_CENTER.lng,DEFAULT_CENTER.lat];opts.zoom=13;}
+      map.current=new mapboxgl.Map(opts);
+      map.current.on('load',()=>{courseStages.forEach((st,i)=>{const cs=st.line_coords&&st.line_coords.length>1?st.line_coords:[st.start,st.finish];const id='fs-line-'+i;map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:cs.map(c=>[c.lng,c.lat])}}});map.current.addLayer({id,type:'line',source:id,paint:{'line-color':courseDiffColor(st),'line-width':4,'line-opacity':0.9}});new mapboxgl.Marker({element:coursePinEl(i+1,false),anchor:'bottom'}).setLngLat([st.start.lng,st.start.lat]).addTo(map.current);});});
+    });
+    return()=>{try{map.current&&map.current.remove();}catch(e){}map.current=null;};
+  },[]);
+  const add=()=>{if(!map.current||!name.trim())return;const c=map.current.getCenter();onAdd({lat:c.lat,lng:c.lng,name:name.trim()});};
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:400,background:"#fff",display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top, 0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <div><div style={{fontSize:17,fontWeight:700,color:C.text}}>Add feed stop</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>Move the map to place the pin</div></div>
+        <button className="tap" onClick={onCancel} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",color:C.text,fontSize:13}}>Cancel</button>
+      </div>
+      <div style={{position:"relative",flex:1}}>
+        <div ref={box} style={{position:"absolute",inset:0}}/>
+        <div style={{position:"absolute",left:12,right:12,top:12,background:"#fff",borderRadius:12,padding:"10px 12px",fontSize:12.5,color:"#4A4A4A",boxShadow:"0 4px 14px rgba(0,0,0,0.12)",textAlign:"center",pointerEvents:"none"}}>Drag the map so the pin sits on the feed stop</div>
+        <div style={{position:"absolute",left:"50%",top:"50%",transform:"translate(-50%,-100%)",display:"flex",flexDirection:"column",alignItems:"center",pointerEvents:"none"}}>
+          <div style={{width:40,height:40,borderRadius:12,background:"#F59E0B",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 6px 16px rgba(0,0,0,0.25)"}} dangerouslySetInnerHTML={{__html:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'+GEL_PATHS+'</svg>'}}/>
+          <div style={{width:3,height:12,background:"#F59E0B",borderRadius:2}}/>
+          <div style={{width:8,height:8,borderRadius:"50%",background:"rgba(0,0,0,0.35)"}}/>
+        </div>
+      </div>
+      <div style={{padding:"14px 16px calc(26px + env(safe-area-inset-bottom))",borderTop:`1px solid ${C.border}`}}>
+        <input value={name} onChange={e=>setName(e.target.value)} placeholder="Name e.g. Café hut" style={{width:"100%",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"12px 14px",fontSize:15,color:C.text,background:C.surface}}/>
+        <div style={{display:"flex",gap:8,marginTop:10}}>
+          <button className="tap" onClick={onCancel} style={{flex:1,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:12,fontSize:14,fontWeight:700,color:C.text}}>Cancel</button>
+          <button className="tap" onClick={add} style={{flex:1,background:name.trim()?C.blue:"#C4C4C4",border:"none",borderRadius:12,padding:12,fontSize:14,fontWeight:700,color:"#fff"}}>Add stop</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+function FeedStopNudge({stop,stageNo,onEaten,onLater}){
+  useEffect(()=>{playBeep(660,200);try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){}},[]);
+  return(
+    <div style={{position:"fixed",left:12,right:12,top:"calc(env(safe-area-inset-top, 0px) + 12px)",zIndex:300,background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:14,boxShadow:"0 10px 30px rgba(17,24,39,0.16)",textAlign:"left"}}>
+      <div style={{display:"flex",gap:12,alignItems:"flex-start"}}>
+        <div style={{width:38,height:38,borderRadius:12,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON/></div>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:15,fontWeight:700,color:C.text}}>You're at {stop.name}</div>
+          <div style={{fontSize:13,color:C.muted,lineHeight:1.4,marginTop:2}}>Feed stop · grab something to eat and drink before Stage {stageNo}.</div>
+        </div>
+      </div>
+      <div style={{display:"flex",gap:8,marginTop:12}}>
+        <button className="tap" onClick={onLater} style={{flex:1,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:10,fontSize:13.5,fontWeight:700,color:C.text}}>Not now</button>
+        <button className="tap" onClick={onEaten} style={{flex:1,background:C.blue,border:"none",borderRadius:12,padding:10,fontSize:13.5,fontWeight:700,color:"#fff"}}>Eaten</button>
+      </div>
+    </div>
+  );
+}
+
 function CourseBuilderSheet({stages,course,onClose,onSave}){
   const [name,setName]=useState(course?.name||"");
   const [privacy,setPrivacy]=useState(course?.privacy||"group");
   const [selectedIds,setSelectedIds]=useState(course?.stageIds||[]);
   const [mode,setMode]=useState(course?.mode||"race");
   const [pickMode,setPickMode]=useState("list");
+  const [feedStops,setFeedStops]=useState(course?.feedStops||[]);
+  const [addingStop,setAddingStop]=useState(false);
   const toggle=id=>setSelectedIds(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id]);
   const moveUp=i=>{if(i===0)return;setSelectedIds(prev=>{const a=[...prev];[a[i-1],a[i]]=[a[i],a[i-1]];return a;});};
   const moveDown=i=>setSelectedIds(prev=>{if(i===prev.length-1)return prev;const a=[...prev];[a[i],a[i+1]]=[a[i+1],a[i]];return a;});
@@ -7842,6 +7915,21 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
               );
             })}
             {totalDist>0&&<div style={{textAlign:"center",fontSize:13,color:C.blue,fontWeight:600,marginTop:8}}>Total: {formatDist(totalDist)}</div>}
+            {(()=>{const cs=selectedIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);return(
+              <div style={{marginTop:20}}>
+                <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Feed stops · optional</div>
+                <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:10}}>Pin where riders can grab food or water. They'll get a nudge when they reach it.</div>
+                {feedStops.map((f,i)=>(
+                  <div key={i} style={{display:"flex",alignItems:"center",gap:10,background:"white",border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:6}}>
+                    <div style={{width:30,height:30,borderRadius:9,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON size={18}/></div>
+                    <div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:600,color:C.text}}>{f.name}</div><div style={{fontSize:11.5,color:C.muted}}>On the ride to Stage {feedStopLeg(f,cs)+1}</div></div>
+                    <button className="tap" onClick={()=>setFeedStops(p=>p.filter((_,j)=>j!==i))} style={{width:28,height:28,borderRadius:6,background:C.surface,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",color:C.muted,fontSize:15}}>×</button>
+                  </div>
+                ))}
+                <button className="tap" onClick={()=>setAddingStop(true)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:11,fontSize:14,fontWeight:700,color:C.text}}><span style={{color:C.blue,fontSize:18,lineHeight:1}}>+</span>Add feed stop</button>
+                {addingStop&&<FeedStopPicker courseStages={cs} onCancel={()=>setAddingStop(false)} onAdd={f=>{setFeedStops(p=>[...p,f]);setAddingStop(false);}}/>}
+              </div>
+            );})()}
           </div>
         )}
 
@@ -7854,7 +7942,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
       </div>
 
       <div style={{padding:"12px 16px",borderTop:`1px solid ${C.border}`,flexShrink:0}}>
-        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,mode,times:{},bestPerStage:{}})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,mode,times:{},bestPerStage:{},feedStops:feedStops.map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
           {canSave?(course?"Save Changes":`Create ${mode==="mashup"?"Mashup":"Race"} Course`):"Select at least 2 stages"}
         </button>
       </div>
@@ -7863,7 +7951,12 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
 }
 
 // ── Race Map Overlay ──────────────────────────────────────────────────────────
-function RaceMapOverlay({courseStages,onClose,doneCount=0}){
+function RaceMapOverlay({courseStages,onClose,doneCount=0,feedStops=[]}){
+  useEffect(()=>{ // feed stop pins, added once the map is ready
+    if(!feedStops.length)return;
+    const t=setInterval(()=>{if(map.current&&window.mapboxgl){clearInterval(t);feedStops.forEach(f=>{try{new window.mapboxgl.Marker({element:feedPinEl()}).setLngLat([f.lng,f.lat]).addTo(map.current);}catch(e){}});}},300);
+    return()=>clearInterval(t);
+  },[]);
   const mapContainer=useRef(null);
   const map=useRef(null);
   const userMarkerRef=useRef(null);
@@ -8176,7 +8269,14 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
     if(!dayRef.current)dayRef.current={started:new Date().toISOString(),transfers:[],leg:null};
     const d=dayRef.current;
     if(!d.leg||d.leg.to!==stageIndex){d.leg={to:stageIndex,stage_id:currentStage.id,startTs:Date.now(),dist:0,climb:0,moving:0,altOk:false,last:null,altBase:null};saveDay();}
-    const show=()=>{const l=dayRef.current&&dayRef.current.leg;if(l)setLegView({dist:l.dist,climb:l.altOk?l.climb:null,ms:Date.now()-l.startTs});};
+    const stops=(course.feedStops||[]).map((f,i)=>({...f,i,to:feedStopLeg(f,courseStages)})).filter(f=>f.to===stageIndex);
+    const show=()=>{
+      const l=dayRef.current&&dayRef.current.leg;if(!l)return;
+      const done=(dayRef.current.stopsDone||[]);
+      let stop=null;
+      if(l.pos)stops.filter(f=>!done.includes(f.i)).forEach(f=>{const dd=haversine(l.pos,f);if(!stop||dd<stop.d)stop={...f,d:dd};});
+      setLegView({dist:l.dist,climb:l.altOk?l.climb:null,ms:Date.now()-l.startTs,stop});
+    };
     show();
     const tick=setInterval(show,1000);
     let id=null;
@@ -8190,6 +8290,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
         else if(l.altBase-c.altitude>=3)l.altBase=c.altitude;
         l.altOk=true;
       }
+      l.pos=p;
       if(!l.last){l.last=p;saveDay();return;}
       const step=haversine(l.last,p),dt=(p.ts-l.last.ts)/1000;
       if(dt<=0)return;
@@ -8204,6 +8305,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const EAT_MS=45*60000;
   const eatDue=!isPractice&&!!dayRef.current&&Date.now()-(dayRef.current.lastEat||Date.parse(dayRef.current.started)||Date.now())>=EAT_MS;
   const ateNow=()=>{if(dayRef.current){dayRef.current.lastEat=Date.now();dayRef.current.eats=(dayRef.current.eats||0)+1;saveDay();}setLegView(v=>v?{...v}:v);};
+  const stopDone=i=>{if(dayRef.current){dayRef.current.stopsDone=[...(dayRef.current.stopsDone||[]),i];saveDay();}setLegView(v=>v?{...v,stop:null}:v);};
   const fmtLeg=ms=>{const t=Math.floor(ms/1000),h=Math.floor(t/3600),m=Math.floor(t/60)%60,sec=t%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`;};
   useEffect(()=>{
     if(phase!=="modeIntro")return;
@@ -8502,7 +8604,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
             Back
           </button>
         </div>
-        {showRaceMap&&<RaceMapOverlay courseStages={courseStages} doneCount={splits.length} onClose={()=>setShowRaceMap(false)}/>}
+        {showRaceMap&&<RaceMapOverlay courseStages={courseStages} feedStops={course.feedStops||[]} doneCount={splits.length} onClose={()=>setShowRaceMap(false)}/>}
       </div>
     );
   }
@@ -8583,7 +8685,8 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 <div style={{fontSize:14,color:C.muted,marginBottom:20,maxWidth:260}}>Gate detection is off. Tap below once you're ready — the app will start watching for the start gate.</div>
 <GpsPill acc={gpsAcc}/>
 {cancelToast&&<div style={{position:"fixed",top:"calc(env(safe-area-inset-top, 0px) + 16px)",left:16,right:16,zIndex:200,background:"#1A1A1A",borderRadius:14,padding:"12px 16px",textAlign:"left",boxShadow:"0 8px 24px rgba(0,0,0,0.25)"}}><div style={{fontSize:14,fontWeight:700,color:"#fff"}}>Run cancelled</div><div style={{fontSize:12,color:"rgba(255,255,255,0.6)",marginTop:2}}>Nothing was saved</div></div>}
-{eatDue&&<GelReminder stageNo={stageIndex+1} onEaten={ateNow}/>}
+{legView&&legView.stop&&legView.stop.d<=50?<FeedStopNudge stop={legView.stop} stageNo={stageIndex+1} onEaten={()=>{stopDone(legView.stop.i);ateNow();}} onLater={()=>stopDone(legView.stop.i)}/>:eatDue&&<GelReminder stageNo={stageIndex+1} onEaten={ateNow}/>}
+{legView&&legView.stop&&legView.stop.d>50&&<div style={{display:"flex",alignItems:"center",gap:10,width:"100%",maxWidth:360,margin:"-12px 0 24px",border:`1px solid ${C.border}`,borderRadius:14,padding:"11px 12px",textAlign:"left"}}><div style={{width:32,height:32,borderRadius:10,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON size={18}/></div><div><div style={{fontSize:13.5,fontWeight:700,color:C.text}}>Feed stop on the way</div><div style={{fontSize:12.5,color:C.muted}}>{legView.stop.name} · {formatDist(legView.stop.d)} ahead</div></div></div>}
 {!isPractice&&<AddToChallengeBtn list={liveChallenges} ids={addedIds} onToggle={toggleChallenge}/>}
 <button className="tap" onClick={tryArm} style={{background:C.blue,border:"none",borderRadius:14,padding:"14px 28px",color:"#fff",fontSize:15,fontWeight:700}}>Arm Start Gate</button>
 </>
@@ -8620,7 +8723,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
                 <div style={{padding:"16px 20px 40px"}}>
         
         </div>
-        {showRaceMap&&<RaceMapOverlay courseStages={courseStages} doneCount={splits.length} onClose={()=>setShowRaceMap(false)}/>}
+        {showRaceMap&&<RaceMapOverlay courseStages={courseStages} feedStops={course.feedStops||[]} doneCount={splits.length} onClose={()=>setShowRaceMap(false)}/>}
       </div>
     );
   }
@@ -9807,7 +9910,7 @@ useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.e
   },[stageIdsKey,user,refreshTick]);
 
   
-    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,times:{},bestPerStage:{}})));});},[user,refreshTick]);
+    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],times:{},bestPerStage:{}})));});},[user,refreshTick]);
   const [courseResults,setCourseResults]=useState([]);    const [courseCRCount,setCourseCRCount]=useState(0);
   const [courseCRList,setCourseCRList]=useState([]);
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
@@ -10107,7 +10210,7 @@ if(showBikeSetup)return(
       <style>{STYLES}</style>
       <div style={{height:44,background:"#fff"}}/>
       <div style={{height:"calc(var(--app-h) - 44px)"}}>
-        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setTab("stages");}}}/>
+        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[]}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[]}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[]}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setTab("stages");}}}/>
       </div>
     </div>
   );
