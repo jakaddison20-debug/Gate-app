@@ -8095,6 +8095,25 @@ function AddToChallengeBtn({list,ids,onToggle}){
   );
 }
 
+// Race day: "Time for a snack" every 45 min while a course is running
+const GEL_ICON=({size=20,color="#B45309"})=><svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><g transform="rotate(38 12 12) translate(12 12) scale(1.02) translate(-12 -12)"><path d="M8 21.8V6.2L7.3 2.4h3.9l1.3 2.4 1.4-2.4h3.7l-.6 3.8v15.6z"/><path d="M8 9.2h9"/><path d="M8 18.8h9"/></g></svg>;
+function GelReminder({stageNo,onEaten}){
+  useEffect(()=>{playBeep(660,200);try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){}},[]);
+  return(
+    <div style={{position:"fixed",left:12,right:12,top:"calc(env(safe-area-inset-top, 0px) + 12px)",zIndex:300,background:"#fff",border:`1px solid ${C.border}`,borderRadius:16,padding:14,boxShadow:"0 10px 30px rgba(17,24,39,0.16)",textAlign:"left"}}>
+      <div style={{display:"flex",gap:12,alignItems:"flex-start"}}>
+        <div style={{width:38,height:38,borderRadius:12,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON/></div>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:15,fontWeight:700,color:C.text}}>Time for a snack</div>
+          <div style={{fontSize:13,color:C.muted,lineHeight:1.4,marginTop:2}}>It's been 45 min since your last one. Grab something before Stage {stageNo}.</div>
+        </div>
+      </div>
+      <button className="tap" onClick={onEaten} style={{marginTop:12,width:"100%",background:C.blue,border:"none",borderRadius:12,padding:10,fontSize:13.5,fontWeight:700,color:"#fff"}}>Eaten</button>
+      <div style={{fontSize:11.5,color:"#9A9A9A",textAlign:"center",marginTop:8}}>Next reminder in 45 min</div>
+    </div>
+  );
+}
+
 function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
 
   const courseStages=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
@@ -8180,7 +8199,11 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
     },()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
     return()=>{clearInterval(tick);if(id!==null)navigator.geolocation.clearWatch(id);};
   },[phase,stageIndex]);
-  const dayForSave=()=>{const d=dayRef.current;return d?{started_at:d.started,finished_at:new Date().toISOString(),transfers:d.transfers||[]}:null;};
+  const dayForSave=()=>{const d=dayRef.current;return d?{started_at:d.started,finished_at:new Date().toISOString(),transfers:d.transfers||[],snacks:d.eats||0}:null;};
+  // snack reminder: 45 min after the course started, then 45 min after each "Eaten"
+  const EAT_MS=45*60000;
+  const eatDue=!isPractice&&!!dayRef.current&&Date.now()-(dayRef.current.lastEat||Date.parse(dayRef.current.started)||Date.now())>=EAT_MS;
+  const ateNow=()=>{if(dayRef.current){dayRef.current.lastEat=Date.now();dayRef.current.eats=(dayRef.current.eats||0)+1;saveDay();}setLegView(v=>v?{...v}:v);};
   const fmtLeg=ms=>{const t=Math.floor(ms/1000),h=Math.floor(t/3600),m=Math.floor(t/60)%60,sec=t%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`;};
   useEffect(()=>{
     if(phase!=="modeIntro")return;
@@ -8560,6 +8583,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 <div style={{fontSize:14,color:C.muted,marginBottom:20,maxWidth:260}}>Gate detection is off. Tap below once you're ready — the app will start watching for the start gate.</div>
 <GpsPill acc={gpsAcc}/>
 {cancelToast&&<div style={{position:"fixed",top:"calc(env(safe-area-inset-top, 0px) + 16px)",left:16,right:16,zIndex:200,background:"#1A1A1A",borderRadius:14,padding:"12px 16px",textAlign:"left",boxShadow:"0 8px 24px rgba(0,0,0,0.25)"}}><div style={{fontSize:14,fontWeight:700,color:"#fff"}}>Run cancelled</div><div style={{fontSize:12,color:"rgba(255,255,255,0.6)",marginTop:2}}>Nothing was saved</div></div>}
+{eatDue&&<GelReminder stageNo={stageIndex+1} onEaten={ateNow}/>}
 {!isPractice&&<AddToChallengeBtn list={liveChallenges} ids={addedIds} onToggle={toggleChallenge}/>}
 <button className="tap" onClick={tryArm} style={{background:C.blue,border:"none",borderRadius:14,padding:"14px 28px",color:"#fff",fontSize:15,fontWeight:700}}>Arm Start Gate</button>
 </>
