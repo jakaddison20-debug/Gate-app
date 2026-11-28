@@ -176,10 +176,17 @@ async function saveCourseResult(e){
   const rec=recQ.data;
   const record=!rec||!rec.length||e.total_time_ms<rec[0].total_time_ms;
   const base={course_id:e.course_id,user_id:e.user_id,total_time_ms:e.total_time_ms,mode:e.mode};
-  let res=await supabase.from('course_results').insert({...base,splits:e.splits,client_id:e.client_id}).select('id').single();
+  const payload={...base,splits:e.splits,client_id:e.client_id,day:e.day||null};
+  let res;
+  for(let k=0;k<4;k++){ // if a column hasn't been added in Supabase yet, save without it
+    res=await supabase.from('course_results').insert(payload).select('id').single();
+    if(!res.error||res.error.code==='23505')break;
+    const m=String(res.error.message||"");
+    const bad=["day","client_id","splits"].find(f=>f in payload&&(m.includes(`'${f}'`)||m.includes(`"${f}"`)));
+    if(!bad)break;
+    delete payload[bad];
+  }
   if(res.error&&res.error.code==='23505')return{dup:true}; // already went up on an earlier try
-  if(res.error&&/client_id/.test(res.error.message||""))res=await supabase.from('course_results').insert({...base,splits:e.splits}).select('id').single();
-  if(res.error&&String(res.error.message||"").includes("splits"))res=await supabase.from('course_results').insert(base).select('id').single();
   if(res.error)throw res.error;
   const prevBest=e.prev_best_ms;
   logEvent(e.user_id,'course_finish',`finished ${e.course_name} · ${formatTime(e.total_time_ms)}`,null,{course_id:e.course_id,course_name:e.course_name,result_id:res.data?.id||null,total_time_ms:e.total_time_ms,stage_count:e.stage_count,splits:e.splits,record,pb_delta_ms:prevBest==null?null:e.total_time_ms-prevBest,mode:e.mode,finished_at:e.created_at});
@@ -8095,6 +8102,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const isMashup=course.mode==="mashup";
 
   const progressKey=`gate_progress_${course.id}_${user.id}`;
+  const dayKey=progressKey+"_day"; // race day: the rides between stages, kept on the phone until the course is saved
   const savedProgress=(()=>{try{const s=JSON.parse(localStorage.getItem(progressKey));if(s&&Date.now()-s.savedAt<12*3600*1000)return s;}catch(e){}return null;})();
 
   const [stageIndex,setStageIndex]=useState(savedProgress?savedProgress.stageIndex:0);
@@ -8133,7 +8141,47 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
     try{localStorage.setItem(progressKey,JSON.stringify({stageIndex,splits,bestPerStage,runCount,courseSaved:courseSavedRef.current,savedAt:Date.now()}));}catch(e){}
   },[stageIndex,splits,bestPerStage,runCount,phase]);
 
-  const quitRace=()=>{try{localStorage.removeItem(progressKey);}catch(e){}onFinish();};
+  const quitRace=()=>{try{localStorage.removeItem(progressKey);localStorage.removeItem(dayKey);}catch(e){}onFinish();};
+  // ── Race day: record the ride between stages (distance, climbing, time)
+  const dayRef=useRef((()=>{if(!savedProgress)return null;try{return JSON.parse(localStorage.getItem(dayKey))||null;}catch(e){return null;}})());
+  const [legView,setLegView]=useState(null); // {dist,climb,ms} shown on the transfer screen
+  const saveDay=()=>{try{localStorage.setItem(dayKey,JSON.stringify(dayRef.current));}catch(e){}};
+  const endLeg=ts=>{
+    const d=dayRef.current;if(!d||!d.leg)return;
+    const l=d.leg;
+    d.transfers=[...(d.transfers||[]).filter(t=>t.to!==l.to),{to:l.to,stage_id:l.stage_id,dist_m:Math.round(l.dist),climb_m:l.altOk?Math.round(l.climb):null,ms:Math.max(0,ts-l.startTs),moving_ms:Math.round(l.moving),started_at:new Date(l.startTs).toISOString()}];
+    d.leg=null;saveDay();
+  };
+  useEffect(()=>{
+    if(phase!=="transfer"||isPractice||!currentStage)return;
+    if(!dayRef.current)dayRef.current={started:new Date().toISOString(),transfers:[],leg:null};
+    const d=dayRef.current;
+    if(!d.leg||d.leg.to!==stageIndex){d.leg={to:stageIndex,stage_id:currentStage.id,startTs:Date.now(),dist:0,climb:0,moving:0,altOk:false,last:null,altBase:null};saveDay();}
+    const show=()=>{const l=dayRef.current&&dayRef.current.leg;if(l)setLegView({dist:l.dist,climb:l.altOk?l.climb:null,ms:Date.now()-l.startTs});};
+    show();
+    const tick=setInterval(show,1000);
+    let id=null;
+    if(navigator.geolocation)id=navigator.geolocation.watchPosition(pos=>{
+      const l=dayRef.current&&dayRef.current.leg;if(!l)return;
+      const c=pos.coords;if(typeof c.accuracy==="number"&&c.accuracy>30)return; // rough fixes would add fake distance
+      const p={lat:c.latitude,lng:c.longitude,ts:pos.timestamp||Date.now()};
+      if(typeof c.altitude==="number"&&(c.altitudeAccuracy==null||c.altitudeAccuracy<=20)){
+        if(l.altBase==null)l.altBase=c.altitude;
+        else if(c.altitude-l.altBase>=3){l.climb+=c.altitude-l.altBase;l.altBase=c.altitude;} // only count real climbs, not GPS wobble
+        else if(l.altBase-c.altitude>=3)l.altBase=c.altitude;
+        l.altOk=true;
+      }
+      if(!l.last){l.last=p;saveDay();return;}
+      const step=haversine(l.last,p),dt=(p.ts-l.last.ts)/1000;
+      if(dt<=0)return;
+      if(step/dt>25){l.last=p;return;} // GPS jump
+      if(step<5)return; // standing still or jitter
+      l.dist+=step;if(step/dt>=1)l.moving+=dt*1000;l.last=p;saveDay();
+    },()=>{},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    return()=>{clearInterval(tick);if(id!==null)navigator.geolocation.clearWatch(id);};
+  },[phase,stageIndex]);
+  const dayForSave=()=>{const d=dayRef.current;return d?{started_at:d.started,finished_at:new Date().toISOString(),transfers:d.transfers||[]}:null;};
+  const fmtLeg=ms=>{const t=Math.floor(ms/1000),h=Math.floor(t/3600),m=Math.floor(t/60)%60,sec=t%60;return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`;};
   useEffect(()=>{
     if(phase!=="modeIntro")return;
     if(!navigator.geolocation)return;
@@ -8198,7 +8246,7 @@ const tryArm=()=>{
     go();
   },()=>{armCheckRef.current=false;go();},{enableHighAccuracy:true,maximumAge:0,timeout:8000});
 };
-const startCountdown=(crossTs=null)=>{playBeep(880,150);setGateStatus("waiting");startTimeRef.current=crossTs||Date.now();timerMsRef.current=Date.now()-startTimeRef.current;setTimerMs(timerMsRef.current);setPhase("racing");timerRef.current=setInterval(()=>{timerMsRef.current=Date.now()-startTimeRef.current;setTimerMs(timerMsRef.current);},10);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=setTimeout(()=>{finishTimeoutRef.current=null;if(timerRef.current){clearInterval(timerRef.current);setPhase("transfer");setTimerMs(0);logEvent(user?.id,"finish_timeout","Finish gate not reached within 10 minutes",currentStage?.id);alert("Run cancelled — finish gate not reached in time");}},600000);};    
+const startCountdown=(crossTs=null)=>{endLeg(crossTs||Date.now());playBeep(880,150);setGateStatus("waiting");startTimeRef.current=crossTs||Date.now();timerMsRef.current=Date.now()-startTimeRef.current;setTimerMs(timerMsRef.current);setPhase("racing");timerRef.current=setInterval(()=>{timerMsRef.current=Date.now()-startTimeRef.current;setTimerMs(timerMsRef.current);},10);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=setTimeout(()=>{finishTimeoutRef.current=null;if(timerRef.current){clearInterval(timerRef.current);setPhase("transfer");setTimerMs(0);logEvent(user?.id,"finish_timeout","Finish gate not reached within 10 minutes",currentStage?.id);alert("Run cancelled — finish gate not reached in time");}},600000);};    
   const stopStage=(saveTime=false,crossTs=null)=>{
 playBeep(440,250);
 clearInterval(timerRef.current);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=null;
@@ -8365,7 +8413,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
     const base=raceBase.current;
     const sp=splits.map(s=>({stage_id:s.stageId,name:s.name,time_ms:s.time,prev_best_ms:base.stageBest[s.stageId]??null}));
     const cid=newClientId();setCourseCid(cid);
-    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,created_at:new Date().toISOString()});
+    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,day:dayForSave(),created_at:new Date().toISOString()});
     try{const p=JSON.parse(localStorage.getItem(progressKey));if(p){p.courseSaved=true;localStorage.setItem(progressKey,JSON.stringify(p));}}catch(e){}
     await syncOfflineTimes();
     onActivity&&onActivity();
@@ -8500,6 +8548,9 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
           {courseStages.map((_,i)=><div key={i} style={{flex:1,height:4,borderRadius:2,background:i<stageIndex?"#16A34A":i===stageIndex?"white":"rgba(255,255,255,0.2)"}}/>)}
         </div>
         <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"32px 24px",textAlign:"center"}}>
+{!isPractice&&legView&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,width:"100%",maxWidth:360,marginBottom:24}}>
+  {[["Transfer",formatDist(legView.dist)],["Climb",legView.climb==null?"—":`${Math.round(legView.climb)} m`],["Time",fmtLeg(legView.ms)]].map(([l,v])=><div key={l} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"10px 12px",textAlign:"left"}}><div style={{fontSize:11,color:C.muted,fontWeight:600,letterSpacing:0.4,textTransform:"uppercase"}}>{l}</div><div style={{fontSize:18,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums",marginTop:2}}>{v}</div></div>)}
+</div>}
 {!armed?(
 <>
 <div style={{width:100,height:100,borderRadius:"50%",background:`${C.muted}20`,border:`3px solid ${C.muted}`,display:"flex",alignItems:"center",justifyContent:"center",marginBottom:20}}>
