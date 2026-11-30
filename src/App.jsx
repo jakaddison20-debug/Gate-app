@@ -8136,9 +8136,69 @@ function RaceStageComplete({base,splits,courseStages,stageIndex,totalStages,isLa
 const ordinal=n=>{const s=["th","st","nd","rd"],v=n%100;return n+(s[(v-20)%10]||s[v]||s[0]);};
 const hhmm=t=>new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
 const durTxt=ms=>{const m=Math.round(ms/60000);return m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m} min`;};
+// Race day share image (same look as the ride recap image)
+async function drawCourseImage(d){
+  const W=1080,P=60,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',mapW=W-P*2,rowH=118;
+  const rows=d.stages.slice(0,6);
+  const H=P+110+64+50+40+330+30+(d.win?110:0)+170*2+24+30+rows.length*rowH+30+60+P/2;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  let y=P;
+  // header: bolt + Rivl, date
+  ctx.save();ctx.translate(P,y);ctx.scale(2.4,2.4);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.textBaseline='alphabetic';ctx.fillStyle=C.text;ctx.font=`800 46px ${F}`;if('letterSpacing' in ctx)ctx.letterSpacing='4px';ctx.fillText('Rivl',P+72,y+46);if('letterSpacing' in ctx)ctx.letterSpacing='0px';
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 32px ${F}`;ctx.fillText(d.date,W-P,y+44);ctx.textAlign='left';
+  y+=110;
+  ctx.fillStyle=C.text;ctx.font=`800 64px ${F}`;ctx.fillText(fit(d.course,mapW),P,y+50);y+=64;
+  ctx.fillStyle=C.muted;ctx.font=`500 32px ${F}`;ctx.fillText(`Race day · ${d.count} stages`,P,y+34);y+=50+40;
+  // result box
+  rrect(ctx,P,y,mapW,330,28);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=2;ctx.stroke();
+  const pp=d.n<2?1:d.pos,pt=`P${pp}`,cc=pp===1?'#C9A227':pp===2?'#AEB2B8':pp===3?'#AD8158':null;ctx.font=`800 170px ${F}`;const ptw=ctx.measureText(pt).width;if(cc){ctx.save();ctx.translate(P+44+ptw/2-11.5*2.6,y+18);ctx.scale(2.6,2.6);ctx.fillStyle=cc;ctx.fill(new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z'));ctx.fillRect(3,17,17,2.6);ctx.restore();}ctx.fillStyle=C.text;ctx.fillText(pt,P+44,y+215);
+  const pw=ctx.measureText(pt).width;ctx.fillStyle=C.muted;ctx.font=`600 36px ${F}`;ctx.fillText(d.n<2?'first on the course':`of ${d.n} riders`,P+44+4,y+285);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 26px ${F}`;if('letterSpacing' in ctx)ctx.letterSpacing='2px';ctx.fillText('TOTAL TIME',P+mapW-44,y+110);if('letterSpacing' in ctx)ctx.letterSpacing='0px';
+  ctx.fillStyle=C.text;ctx.font=`800 72px ${F}`;ctx.fillText(formatTime(d.total),P+mapW-44,y+190);
+  if(d.gap!=null){const good=d.gap<0,col=good?C.green:C.red,txt=`${good?'−':'+'}${(Math.abs(d.gap)/1000).toFixed(2)}s`;ctx.font=`800 32px ${F}`;const tw=ctx.measureText(txt).width+70;const gx=P+mapW-44-tw;rrect(ctx,gx,y+222,tw,56,28);ctx.fillStyle=col+'26';ctx.fill();ctx.fillStyle=col;ctx.beginPath();if(good){ctx.moveTo(gx+22,y+240);ctx.lineTo(gx+44,y+240);ctx.lineTo(gx+33,y+258);}else{ctx.moveTo(gx+22,y+260);ctx.lineTo(gx+44,y+260);ctx.lineTo(gx+33,y+242);}ctx.closePath();ctx.fill();ctx.textAlign='left';ctx.fillText(txt,gx+54,y+262);}
+  ctx.textAlign='left';y+=330+30;
+  // stage win chip
+  if(d.win){ctx.font=`700 34px ${F}`;const txt=fit(`Stage win · ${d.win}`,mapW-120);const tw=ctx.measureText(txt).width+110;rrect(ctx,P,y,tw,80,20);ctx.fillStyle='#FFFBEB';ctx.fill();ctx.strokeStyle='#F3E3B0';ctx.stroke();ctx.save();ctx.translate(P+26,y+20);ctx.scale(1.7,1.7);ctx.fillStyle='#C9A227';ctx.fill(new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z'));ctx.restore();ctx.fillStyle='#9A6B00';ctx.fillText(txt,P+86,y+52);y+=110;}
+  // stats 2x2
+  const sw=(mapW-24)/2;
+  d.stats.forEach(([v,l],i)=>{const x=P+(i%2)*(sw+24),yy=y+Math.floor(i/2)*(170+24);rrect(ctx,x,yy,sw,170,24);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.stroke();ctx.textAlign='center';ctx.fillStyle=C.text;ctx.font=`700 52px ${F}`;ctx.fillText(v,x+sw/2,yy+84);ctx.fillStyle=C.muted;ctx.font=`400 28px ${F}`;ctx.fillText(l,x+sw/2,yy+128);});
+  ctx.textAlign='left';y+=170*2+24+30;
+  // stage rows
+  const listH=rows.length*rowH;
+  rrect(ctx,P,y,mapW,listH,28);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.stroke();
+  rows.forEach((s,i)=>{
+    const ry=y+i*rowH;
+    if(i){ctx.beginPath();ctx.moveTo(P,ry);ctx.lineTo(P+mapW,ry);ctx.strokeStyle=C.border;ctx.stroke();}
+    const col=(DIFFICULTIES.find(x=>x.val===s.diff)||DIFFICULTIES[0]).color;
+    ctx.save();ctx.translate(P+44,ry+rowH/2);ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(14,0);ctx.lineTo(0,17);ctx.lineTo(-14,0);ctx.closePath();ctx.fill();ctx.restore();
+    ctx.fillStyle=C.text;ctx.font=`600 38px ${F}`;ctx.fillText(fit(`${i+1} · ${s.name}`,mapW-380),P+86,ry+54);
+    ctx.fillStyle=C.muted;ctx.font=`400 28px ${F}`;ctx.fillText(s.pos?`P${s.pos} on the stage`:'',P+86,ry+90);
+    ctx.textAlign='right';ctx.fillStyle=C.text;ctx.font=`700 42px ${F}`;ctx.fillText(s.time!=null?formatTime(s.time):'—',P+mapW-36,ry+rowH/2+15);ctx.textAlign='left';
+  });
+  y+=listH+30;
+  ctx.textAlign='center';ctx.fillStyle=C.mutedL;ctx.font=`600 28px ${F}`;ctx.fillText(window.location.host||'rivl.uk',W/2,y+40);
+  return cv;
+}
+async function shareCourseImage(d){
+  const cv=await drawCourseImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-race-day.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My Rivl race day'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-race-day.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
 function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
   const [tab,setTab]=useState("overall");
   const [res,setRes]=useState(null);
+  const [sharing,setSharing]=useState(false);
   const [finishedAt]=useState(()=>Date.now());
   const myTotal=splits.reduce((a,s)=>a+s.time,0);
   useEffect(()=>{
@@ -8272,7 +8332,20 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
       </div>
       <SavedOnPhoneBox cid={savedCid} style={{margin:"0 20px 12px"}}/>
       <H2hSaveStrip live={liveChallenges} count={addedRuns}/>
-      <RaceNextBtn onClick={onDone}>Done</RaceNextBtn>
+      <div style={{padding:"16px 20px 36px",display:"flex",gap:10}}>
+        <button className="tap" disabled={!res||sharing} onClick={async()=>{
+          setSharing(true);
+          try{
+            const win=res.stages.find(x=>x.winner&&x.winner.me);
+            const stats=[[formatDist(dist),"Distance"],[climb!=null?`${climb} m`:"—","Climbing"],[out!=null?durTxt(out):"—","Out on the hill"],[tops.length?`${Math.round(Math.max(...tops))} mph`:"—","Top speed"]];
+            await shareCourseImage({course:course.name,date:new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),count:courseStages.length,pos:me+1,n,total:myTotal,gap:pill,win:win?win.stage.name:null,stats,stages:res.stages.map(x=>({name:x.stage.name,diff:x.stage.difficulty,pos:x.pos,time:x.mine}))});
+          }catch(e){console.log('share failed',e);}
+          setSharing(false);
+        }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700,opacity:res?1:0.5}}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making image…":"Share"}
+        </button>
+        <button className="tap" onClick={onDone} style={{flex:1,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700}}>Done</button>
+      </div>
     </div>
   );
 }
