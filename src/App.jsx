@@ -9265,7 +9265,7 @@ function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDel
                   </div>
                 </div>}
                 <div className="tap" onClick={()=>onOpenStage(s)} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,cursor:"pointer"}}>
-                  <div style={{width:24,height:24,borderRadius:"50%",background:s.time?C.green:C.mutedL,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
+                  <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:s.time?C.blue:C.mutedL,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(s)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.name}</div></div>
                     <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{formatDist(stageLengthM(s))}{r&&!s.cr?` · Record ${formatTime(r.time)}`:""}</div>
