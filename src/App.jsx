@@ -7641,12 +7641,12 @@ function CourseStagesMap({courseStages,height=170}){
       const el=document.createElement('div');
       el.style.cssText='width:24px;height:24px;border-radius:50%;background:#2563EB;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;font-family:Inter,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.3);';
       el.textContent=String(i+1);
-      map.current.setPaintProperty(id,'line-color',courseDiffColor(stage));const marker=new window.mapboxgl.Marker({element:coursePinEl(i+1,!!stage.time),anchor:'bottom'}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
+      map.current.setPaintProperty(id,'line-color',courseDiffColor(stage));const marker=new window.mapboxgl.Marker({element:coursePinEl(i+1,false),anchor:'bottom'}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
       markersRef.current.push(marker);
     });
     if(boundsPoints.length>0){
       const lats=boundsPoints.map(p=>p[1]),lngs=boundsPoints.map(p=>p[0]);
-      map.current.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:40,duration:400});
+      map.current.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:{top:64,bottom:30,left:40,right:40},duration:400});
     }
   };
 
@@ -9155,7 +9155,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
     <div className="tap" onClick={()=>onOpen&&onOpen(course)} style={{background:"white",border:`1px solid ${C.border}`,borderRadius:16,overflow:"hidden",marginBottom:12,boxShadow:"0 1px 4px rgba(0,0,0,0.06)",cursor:"pointer"}}>
       {cs.length>0&&<div style={{position:"relative",aspectRatio:"12 / 5",background:C.mapPark,borderBottom:`1px solid ${C.border}`}}>
         {url&&<img src={url} alt="" style={{width:"100%",height:"100%",display:"block",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>}
-        <RecapMapOverlay recap={recap} w={480} h={200} pinColor={allDone?"#15803D":null}/>
+        <RecapMapOverlay recap={recap} w={480} h={200} pinColor={null}/>
       </div>}
       <div style={{padding:"13px 14px 14px"}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
