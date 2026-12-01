@@ -1061,7 +1061,7 @@ map.current.addImage('stage-pin',ctx.getImageData(0,0,24,24));
 
                 stages.forEach(stage=>{
 
-          const diffColors={blue:'#2563EB',red:'#DC2626',black:'#1A1A1A'};
+          const diffColors={blue:'#2563EB',blue2:'#2563EB',red:'#DC2626',red2:'#DC2626',black:'#1A1A1A',black2:'#1A1A1A'};
           const stageColor=diffColors[stage.difficulty]||'#2563EB';
           const startEl=document.createElement('div');startEl.innerHTML=`<div style="width:18px;height:18px;transform-origin:center;transition:transform 0.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));"><svg width="14" height="18" viewBox="0 0 18 24" style="display:block;margin:0 auto;overflow:visible"><path d="M9 1L17 12 9 23 1 12z" fill="${stageColor}" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg></div>`;
           new mapboxgl.Marker({element:startEl}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
@@ -3110,7 +3110,7 @@ if(lbFiltered){
 <div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>DIFFICULTY</div>
 <div style={{display:"flex",gap:8}}>
 {DIFFICULTIES.map(d=>{const on=difficulty===d.val;return(
-<button key={d.val} className="tap" onClick={()=>setDifficulty(d.val)} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"9px 0",borderRadius:10,border:on?`1.5px solid ${d.color}`:`1px solid ${C.border}`,background:on?"#fff":C.surface,fontSize:13,fontWeight:on?700:600,color:on?d.color:C.muted}}><DifficultyDiamond color={d.color} size={13}/>{d.label}</button>
+d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={difficulty} onChange={setDifficulty}/></div>:null
 );})}
 </div>
 <div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>TRAIL BUILT BY</div>
@@ -3402,7 +3402,9 @@ function ActivityCard({item}){
 // ── Segment Row ───────────────────────────────────────────────────────────────
 function TallDiamond({color,size=20,halo=false}){
   const w=Math.round(size*0.82);
-  return <svg width={w} height={size} viewBox="0 0 18 24" style={{overflow:"visible",display:"block"}}><path d="M9 1L17 12 9 23 1 12z" fill={color} stroke={halo?"#fff":"none"} strokeWidth={halo?3.2:0} strokeLinejoin="round" paintOrder="stroke"/></svg>;
+  const one=(h,ml)=><svg width={w} height={size} viewBox="0 0 18 24" style={{overflow:"visible",display:"block",marginLeft:ml||0}}><path d="M9 1L17 12 9 23 1 12z" fill={color} stroke={h?"#fff":"none"} strokeWidth={h?3.2:0} strokeLinejoin="round" paintOrder="stroke"/></svg>;
+  if(DOUBLE_COLORS.includes(color))return <span style={{display:"flex",alignItems:"center"}}>{one(halo)}{one(true,-Math.round(size*0.33))}</span>;
+  return one(halo);
 }
 function MapPinIcon({size=16,color="#1A1A1A"}){
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>;
@@ -3430,7 +3432,9 @@ function SegmentRow({stage,onPress}){
   );
 }
 function PositionBadge({pos,size=32}){const crownColor=pos===1?"#C9A227":pos===2?"#AEB2B8":pos===3?"#AD8158":null;return(<div style={{display:"flex",flexDirection:"column",alignItems:"center"}}>{crownColor&&<svg width={size*0.5} height={size*0.4} viewBox="0 0 24 20" style={{marginBottom:-size*0.06}}><path d="M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z" fill={crownColor} stroke={crownColor} strokeLinejoin="round" strokeWidth="1"/><rect x="3" y="17" width="17" height="2.6" rx="1" fill={crownColor}/></svg>}<span style={{fontSize:size*0.44,fontWeight:800,color:C.text,letterSpacing:-0.5}}>P{pos}</span></div>);}
-const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"red",label:"Red",color:C.red},{val:"black",label:"Black",color:"#1A1A1A"}];
+const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"blue2",label:"Double blue",color:"#2563EC"},{val:"red",label:"Red",color:C.red},{val:"red2",label:"Double red",color:"#DC2627"},{val:"black",label:"Black",color:"#1A1A1A"},{val:"black2",label:"Double black",color:"#1A1A1B"}];
+// the three double levels use a colour one step off the single one, so the diamond knows to draw two
+const DOUBLE_COLORS=["#2563EC","#DC2627","#1A1A1B"];
 function DifficultyDiamond({color,size=20}){
   return <TallDiamond color={color} size={size}/>;
 }
@@ -3444,6 +3448,142 @@ function DifficultyPicker({value,onChange}){
         </button>
       ))}
     </div>
+  );
+}
+// ---------- Map filters: Filters button + drop-down panel on the Map tab ----------
+const MF_DEFAULT={len:[0,1],seen:"all",cond:"any"};
+const MF_CACHE={};
+const mfLenMax=units=>units==="imperial"?3:5;
+const mfActiveCount=(diff,mf)=>(Object.keys(diff).length?1:0)+((mf.len[0]>0||mf.len[1]<1)?1:0)+(mf.seen!=="all"?1:0)+(mf.cond!=="any"?1:0);
+function mfMatch(s,mf,conds,units){
+  if(mf.len[0]>0||mf.len[1]<1){
+    const f=stageLengthM(s)/(units==="imperial"?1609.344:1000)/mfLenMax(units);
+    if(f<mf.len[0]-0.0005)return false;
+    if(mf.len[1]<1&&f>mf.len[1]+0.0005)return false;
+  }
+  if(mf.seen==="new"&&s.time)return false;
+  if(mf.seen==="ridden"&&!s.time)return false;
+  if(mf.seen==="crown"&&!s.cr)return false;
+  if(mf.cond!=="any"){const v=conds[s.id];if(v){if(mf.cond==="dry"&&v!=="dry")return false;if(mf.cond==="notwet"&&v==="wet")return false;}}
+  return true;
+}
+// Same Dry / Damp / Wet rule as the stage page conditions card, for "right now"
+function mfVerdict(j){
+  try{
+    const H=j.hourly,c=j.current,rain=H.precipitation.map(v=>v||0);
+    const nowT=Date.parse(c.time)||Date.now();
+    let nowI=H.time.findIndex(x=>Date.parse(x)>nowT);if(nowI<0)nowI=rain.length;nowI=Math.max(1,nowI);
+    const kmh=j.current_units&&j.current_units.wind_speed_10m==="km/h";
+    const wind=kmh?c.wind_speed_10m/1.609:c.wind_speed_10m;
+    const {score}=trailScore(rain,nowI,c.temperature_2m,wind);
+    const raining=(c.precipitation||0)>=0.3;
+    let v=score<0.7?"dry":score<7?"damp":"wet";
+    if(raining&&v==="dry")v="damp";
+    if(raining&&score>=5)v="wet";
+    return v;
+  }catch(e){return null;}
+}
+// one weather request for many places at once (Open-Meteo takes a list of locations)
+function mfWeather(ks){
+  const p=new URLSearchParams({latitude:ks.map(k=>k.split(",")[0]).join(","),longitude:ks.map(k=>k.split(",")[1]).join(","),hourly:"precipitation",current:"temperature_2m,wind_speed_10m,precipitation",past_days:"3",forecast_days:"1",timezone:"UTC",wind_speed_unit:"mph"});
+  const get=m=>fetch("https://api.open-meteo.com/v1/forecast?"+p.toString()+(m?"&models="+m:"")).then(r=>r.ok?r.json():Promise.reject(new Error("wx "+r.status)));
+  const good=j=>(Array.isArray(j)?j:[j]).every(x=>x&&x.hourly&&x.hourly.precipitation&&x.hourly.precipitation.some(v=>v!=null)&&x.current);
+  return get("ukmo_seamless").then(j=>good(j)?j:get("")).catch(()=>get("")).then(j=>(Array.isArray(j)?j:[j]).map(mfVerdict));
+}
+// Looks up the weather for every stage start (grouped into ~7 mile squares), only while the Conditions filter is on
+function useStageConds(stages,on){
+  const [conds,setConds]=useState({});
+  const [st,setSt]=useState("idle");
+  const key=on?stages.map(s=>s.id).join(","):"";
+  useEffect(()=>{
+    if(!on||!stages.length)return;
+    let dead=false;
+    const cells={};
+    stages.forEach(s=>{if(!s.start||s.start.lat==null||s.start.lng==null)return;const k=(Math.round(s.start.lat*10)/10).toFixed(1)+","+(Math.round(s.start.lng*10)/10).toFixed(1);(cells[k]=cells[k]||[]).push(s.id);});
+    const keys=Object.keys(cells),res={},now=Date.now();
+    const need=keys.filter(k=>{const c=MF_CACHE[k];if(c&&now-c.at<30*60*1000){res[k]=c.v;return false;}return true;});
+    const apply=()=>{if(dead)return;const o={};keys.forEach(k=>{if(res[k])cells[k].forEach(id=>{o[id]=res[k];});});setConds(o);};
+    apply();
+    if(!need.length){setSt("ok");return;}
+    setSt("loading");
+    const chunks=[];for(let i=0;i<need.length;i+=40)chunks.push(need.slice(i,i+40));
+    Promise.all(chunks.map(ch=>mfWeather(ch).then(out=>{ch.forEach((k,i)=>{if(out[i]){MF_CACHE[k]={at:Date.now(),v:out[i]};res[k]=out[i];}});}).catch(()=>{}))).then(()=>{if(dead)return;apply();setSt(need.some(k=>res[k])||keys.some(k=>res[k])?"ok":"fail");});
+    return()=>{dead=true;};
+  },[key]);
+  return{conds,st};
+}
+function MfSeg({options,value,onChange}){
+  return(
+    <div style={{display:"flex",background:C.surface,borderRadius:8,padding:2,gap:2,width:"100%",boxSizing:"border-box"}}>
+      {options.map(o=>(
+        <button key={o.val} className="tap" onClick={()=>onChange(o.val)} style={{flex:1,padding:"6px 4px",borderRadius:6,background:value===o.val?"#fff":"none",border:"none",fontSize:12,fontWeight:value===o.val?600:400,color:value===o.val?C.text:C.muted,boxShadow:value===o.val?"0 1px 3px rgba(0,0,0,0.1)":"none",whiteSpace:"nowrap"}}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
+  const [open,setOpen]=useState(false);
+  const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+  const imp=units==="imperial",mx=mfLenMax(units),N=mx*10,uLab=imp?"mi":"km";
+  const lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
+  const setLen=(a,b)=>setMf({...mf,len:[a/N,b/N]});
+  const toggle=d=>{if(d==="all"){setDiff({});return;}const next={...diff};if(next[d])delete next[d];else next[d]=true;setDiff(next);};
+  const lenTxt=(lo/10).toFixed(1)+" – "+(hi>=N?mx+"+":(hi/10).toFixed(1))+" "+uLab;
+  const dot=on=>({width:38,height:38,flexShrink:0,padding:0,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",background:on?"#fff":"rgba(255,255,255,0.78)",border:on?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:on?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:12,fontWeight:700,color:on?C.text:C.muted});
+  const h4={margin:"0 0 7px",fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",display:"flex",justifyContent:"space-between",alignItems:"center"};
+  const sec={marginBottom:14};
+  return(
+    <>
+      <style>{`@keyframes mfdrop{from{opacity:0;transform:translateY(-8px) scale(.98)}to{opacity:1;transform:none}}
+.mfr{position:absolute;left:0;top:0;width:100%;height:30px;margin:0;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}
+.mfr::-webkit-slider-runnable-track{background:none;height:30px}
+.mfr::-moz-range-track{background:none;height:30px}
+.mfr::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);margin-top:4px;cursor:pointer}
+.mfr::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);cursor:pointer}`}</style>
+      <button className="tap" onClick={()=>setOpen(!open)} aria-label="Filters" style={{position:"absolute",left:2,top:0,height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open?"none":"blur(18px)",WebkitBackdropFilter:open?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filters
+        {n>0&&<span style={{minWidth:18,height:18,borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{n}</span>}
+      </button>
+      {open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:0}}/>}
+      {open&&(
+        <div style={{position:"absolute",left:0,right:0,top:46,zIndex:2,background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:"calc(100vh - 230px)",overflowY:"auto"}}>
+          <div style={sec}>
+            <div style={h4}>Difficulty</div>
+            <div style={{display:"flex",gap:6,overflowX:"auto"}}>
+              <button className="tap" onClick={()=>toggle("all")} style={dot(keys.length===0)}>All</button>
+              {DIFFICULTIES.map(d=>(
+                <button key={d.val} className="tap" aria-label={d.label} onClick={()=>toggle(d.val)} style={dot(!!diff[d.val])}><TallDiamond color={d.color} size={15}/></button>
+              ))}
+            </div>
+          </div>
+          <div style={sec}>
+            <div style={h4}>Length<span style={{letterSpacing:0,textTransform:"none",fontSize:12,color:C.text,fontWeight:700}}>{lenTxt}</span></div>
+            <div style={{position:"relative",height:30}}>
+              <div style={{position:"absolute",left:11,right:11,top:13,height:4,borderRadius:2,background:"#E6E6E6"}}/>
+              <div style={{position:"absolute",top:13,height:4,borderRadius:2,background:C.blue,left:`calc(11px + (100% - 22px) * ${lo/N})`,width:`calc((100% - 22px) * ${(hi-lo)/N})`}}/>
+              <input className="mfr" type="range" min={0} max={N} step={1} value={lo} onChange={e=>setLen(Math.min(+e.target.value,hi),hi)} style={{zIndex:lo>N/2?3:1}}/>
+              <input className="mfr" type="range" min={0} max={N} step={1} value={hi} onChange={e=>setLen(lo,Math.max(+e.target.value,lo))} style={{zIndex:2}}/>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:10.5,color:"#9A9A98",padding:"0 2px",marginTop:-2}}>
+              {Array.from({length:mx+1},(_,i)=><span key={i}>{i===mx?mx+"+ "+uLab:i}</span>)}
+            </div>
+          </div>
+          <div style={sec}>
+            <div style={h4}>Show me</div>
+            <MfSeg value={mf.seen} onChange={v=>setMf({...mf,seen:v})} options={[{val:"all",label:"All"},{val:"new",label:"Not ridden yet"},{val:"ridden",label:"Ridden"},{val:"crown",label:"My crowns"}]}/>
+          </div>
+          <div style={{...sec,marginBottom:12}}>
+            <div style={h4}>Conditions right now</div>
+            <MfSeg value={mf.cond} onChange={v=>setMf({...mf,cond:v})} options={[{val:"any",label:"Any"},{val:"dry",label:"Dry"},{val:"notwet",label:"Dry or damp"}]}/>
+            <div style={{fontSize:11,color:"#9A9A98",marginTop:6,lineHeight:1.4}}>{mf.cond!=="any"&&cst==="loading"?"Checking the weather…":mf.cond!=="any"&&cst==="fail"?"Couldn't get the weather, so all stages are showing.":"Live weather at the start of each stage."}</div>
+          </div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:2,paddingTop:12,borderTop:`1px solid ${C.border}`}}>
+            <button className="tap" onClick={()=>{setDiff({});setMf(MF_DEFAULT);}} style={{background:"none",border:"none",padding:"6px 2px",fontSize:13,fontWeight:600,color:C.muted}}>Reset</button>
+            <button className="tap" onClick={()=>setOpen(false)} style={{background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"11px 20px",fontSize:14,fontWeight:700}}>Show {count} stage{count===1?"":"s"}</button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 let TC_ID=0;
@@ -10705,10 +10845,12 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"ghost-1",
-  title:"Ghost racing",
-  sub:"Race the record live, set goal times, plus the race day update.",
+  id:"filters-1",
+  title:"Ghost racing and map filters",
+  sub:"Race the record live, filter the map, plus the race day update.",
   items:[
+    {k:"map",t:"Map filters",s:"Filter the map by difficulty, length, ridden or not, and live conditions"},
+    {k:"flag",t:"Double levels",s:"Double blue, double red and double black stages"},
     {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
     {k:"target",t:"Goal times",s:"Set a time to chase on any stage and see where it would put you"},
     {k:"flag",t:"Race day results",s:"Podium, stage positions and a share image after every race"},
@@ -11107,6 +11249,8 @@ useEffect(()=>{
   });
 },[rivalStageKey,user,refreshTick]);
 const [diffFilter,setDiffFilter]=useState({});
+const [mf,setMf]=useState(MF_DEFAULT);
+const mfCond=useStageConds(stages,mf.cond!=='any');
 const [sortMode,setSortMode]=useState('popular');
 const [stageRides,setStageRides]=useState({});
 useEffect(()=>{
@@ -11264,6 +11408,8 @@ const weekStats=weekStatsByType.all;
   const onWheel=e=>{e.preventDefault();setZoom(z=>Math.max(8,Math.min(18,z-e.deltaY*0.003)));};    const [proximityFilter,setProximityFilter]=useState("nearby");
   const diffKeys=Object.keys(diffFilter);
   const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
+const mapShown=stages.filter(s=>(diffKeys.length===0||diffFilter[s.difficulty||'blue'])&&mfMatch(s,mf,mfCond.conds,settings.units));
+  const mapVisIds=mfActiveCount({},mf)>0?mapShown.map(s=>String(s.id)):null;
   const popularStages=[...filteredStages].sort((a,b)=>(stageRides[b.id]||0)-(stageRides[a.id]||0)).filter(s=>(stageRides[s.id]||0)>0).slice(0,4);
   const [mapSearchQuery,setMapSearchQuery]=useState("");
   const mapSearchResults=mapSearchQuery.trim()?stages.filter(s=>s.name.toLowerCase().includes(mapSearchQuery.trim().toLowerCase())).slice(0,6):[];
@@ -11447,7 +11593,7 @@ if(showBikeSetup)return(
       {tab==="map"&&(
         <div style={{position:"absolute",inset:0}}>
           <div style={{position:"absolute",inset:0,cursor:"grab",touchAction:"none"}} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseUp} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-              <MapboxStyleMap center={mapCenter} zoom={zoom} flyToTrigger={flyToTrigger} width={mapSize.w} height={mapSize.h} stages={stages} courses={courses} userPos={userPos} userHeading={userHeading} diffFilter={diffFilter} onStagePress={s=>pickingGroup?handlePickStage(s):setSelectedStage(s)}/>
+              <MapboxStyleMap center={mapCenter} zoom={zoom} flyToTrigger={flyToTrigger} width={mapSize.w} height={mapSize.h} stages={stages} courses={courses} userPos={userPos} userHeading={userHeading} diffFilter={diffFilter} visibleIds={mapVisIds} onStagePress={s=>pickingGroup?handlePickStage(s):setSelectedStage(s)}/>
           </div>
                        <div style={{position:"absolute",top:"calc(env(safe-area-inset-top, 0px) + 12px)",left:16,right:16,zIndex:10}}>
             <LocOffBanner style={{marginBottom:10}}/>
@@ -11487,7 +11633,7 @@ if(showBikeSetup)return(
 
           {!pickingGroup&&(
             <div style={{position:"absolute",top:"calc(env(safe-area-inset-top, 0px) + 66px)",left:16,right:16,zIndex:9}}>
-              <DifficultyChips value={diffFilter} onChange={setDiffFilter} dots frost/>
+<MapFilters diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} count={mapShown.length} units={settings.units} cst={mfCond.st}/>
             </div>
           )}
           <div style={{position:"absolute",right:16,bottom:"calc(env(safe-area-inset-bottom, 0px) + 84px)",display:"flex",flexDirection:"column",gap:6,zIndex:10}}>
