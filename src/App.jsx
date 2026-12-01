@@ -1,7 +1,57 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { createClient } from '@supabase/supabase-js';
 import { Analytics } from "@vercel/analytics/react";
-const supabase=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY);
+// ---- Signal: is Rivl reaching its servers? (drives the "No signal" pill) ----
+var NET={ok:true,subs:new Set(),lastTap:0,saved:0};
+function setNetOk(ok){
+  if(ok){const n=Date.now();if(n-NET.saved>30000){NET.saved=n;try{localStorage.setItem('rivl_last_online',String(n));}catch(e){}}}
+  if(NET.ok===ok)return;NET.ok=ok;NET.subs.forEach(f=>f(ok));
+  if(ok)try{window.dispatchEvent(new Event('online'));}catch(e){} // existing listeners refresh stages/leaderboards and upload saved runs
+}
+function netFetch(input,init){
+  const method=String((init&&init.method)||(input&&input.method)||'GET').toUpperCase();
+  return fetch(input,init).then(r=>{setNetOk(!r.headers.get('x-rivl-offline'));return r;},err=>{
+    if(!(init&&init.signal&&init.signal.aborted)){
+      setNetOk(false);
+      if(method!=='GET'&&method!=='HEAD'&&Date.now()-NET.lastTap<4000)try{window.dispatchEvent(new Event('rivl-need-signal'));}catch(e){}
+    }
+    throw err;
+  });
+}
+if(typeof window!=='undefined'){
+  window.addEventListener('pointerdown',()=>{NET.lastTap=Date.now();},true);
+  window.addEventListener('offline',()=>setNetOk(false));
+}
+function useNet(){const [ok,setOk]=useState(NET.ok);useEffect(()=>{const f=v=>setOk(v);NET.subs.add(f);setOk(NET.ok);return()=>{NET.subs.delete(f);};},[]);return ok;}
+function savedAtText(){try{const t=Number(localStorage.getItem('rivl_last_online'));if(!t)return "";return new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}catch(e){return "";}}
+// logged-in user kept on the phone, so Rivl still opens when the sign-in can't be refreshed with no signal
+function storedAuthUser(){try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(localStorage.getItem(k));const u=v&&(v.user||(v.currentSession&&v.currentSession.user));if(u)return u;}}}catch(e){}return null;}
+function NetStatus({tab}){
+  const ok=useNet();
+  const [back,setBack]=useState(false);
+  const [need,setNeed]=useState(false);
+  const was=useRef(ok),needT=useRef(null);
+  useEffect(()=>{if(ok&&!was.current){setBack(true);const t=setTimeout(()=>setBack(false),3000);was.current=ok;return()=>clearTimeout(t);}was.current=ok;},[ok]);
+  useEffect(()=>{const f=()=>{setNeed(true);clearTimeout(needT.current);needT.current=setTimeout(()=>setNeed(false),3500);};window.addEventListener('rivl-need-signal',f);return()=>{window.removeEventListener('rivl-need-signal',f);clearTimeout(needT.current);};},[]);
+  useEffect(()=>{ // while there's no signal, check every 15 s if it's back
+    if(ok)return;
+    const ping=()=>fetch(import.meta.env.VITE_SUPABASE_URL+'/auth/v1/health',{headers:{apikey:import.meta.env.VITE_SUPABASE_ANON_KEY}}).then(()=>setNetOk(true)).catch(()=>{});
+    const iv=setInterval(ping,15000);return()=>clearInterval(iv);
+  },[ok]);
+  const offIc=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6"/><path d="M10.7 5.1A15 15 0 0 1 22 8.8"/><path d="M5 12.6a10 10 0 0 1 5.2-2.7"/><path d="M15.4 10.5A10 10 0 0 1 19 12.6"/><circle cx="12" cy="20" r="1"/></svg>;
+  const tick=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10"/></svg>;
+  return(<>
+    {(!ok||back)&&<div style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:"calc(env(safe-area-inset-bottom, 0px) + 88px)",zIndex:55,display:"inline-flex",alignItems:"center",gap:7,background:back?"#F0FDF4":"rgba(255,255,255,0.96)",border:`1.5px solid ${back?"#BBF7D0":"#E2E2DE"}`,borderRadius:999,padding:"7px 13px",fontSize:12.5,fontWeight:700,color:back?"#15803D":C.text,boxShadow:"0 4px 14px rgba(0,0,0,0.12)",whiteSpace:"nowrap",pointerEvents:"none"}}>
+      {back?<>{tick}Back online <span style={{fontWeight:500,color:"#15803D"}}>· everything updated</span></>:<>{offIc}No signal <span style={{fontWeight:500,color:C.muted}}>· using what's saved on your phone</span></>}
+    </div>}
+    {!ok&&tab==="map"&&<div style={{position:"fixed",left:"50%",transform:"translateX(-50%)",top:"calc(env(safe-area-inset-top, 0px) + 64px)",zIndex:55,background:"rgba(255,255,255,0.92)",border:`1px solid ${C.border}`,borderRadius:12,padding:"8px 12px",fontSize:12,color:"#4A4A4A",boxShadow:"0 2px 8px rgba(0,0,0,0.08)",whiteSpace:"nowrap",pointerEvents:"none"}}>The map needs signal · your stages still show</div>}
+    {need&&<div style={{position:"fixed",left:14,right:14,bottom:"calc(env(safe-area-inset-bottom, 0px) + 132px)",zIndex:9600,background:"#1A1A1A",color:"#fff",borderRadius:16,padding:"12px 14px",display:"flex",gap:12,alignItems:"center",boxShadow:"0 8px 28px rgba(0,0,0,0.3)",pointerEvents:"none"}}>
+      <div style={{width:34,height:34,borderRadius:10,background:"rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{offIc}</div>
+      <div><div style={{fontSize:14,fontWeight:700}}>You need signal for that</div><div style={{fontSize:12.5,color:"rgba(255,255,255,0.7)"}}>Try again when you're back online. Racing still works.</div></div>
+    </div>}
+  </>);
+}
+const supabase=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY,{global:{fetch:netFetch}});
 
 const DEFAULT_CENTER={lat:53.4919264,lng:-0.3294266};
 
@@ -2244,6 +2294,7 @@ function LbSeg({options,value,onChange,full}){
   );
 }
 function StageLeaderboardCard({lb,rank,user,stage,period="all",onPeriod,cat="all",onCat}){
+  const netOk=useNet();
   const [open,setOpen]=useState(false);
   const{rows:tRows}=useRivlTitles(user);
   const r=22,circ=2*Math.PI*r;
@@ -2271,6 +2322,7 @@ function StageLeaderboardCard({lb,rank,user,stage,period="all",onPeriod,cat="all
       </button>
       {open&&(
         <div style={{padding:"14px 14px 8px",borderTop:`1px solid ${C.border}`,background:"#fff"}}>
+          {!netOk&&<div style={{display:"flex",alignItems:"center",gap:6,fontSize:11.5,color:C.muted,lineHeight:1.35,marginBottom:8}}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>{savedAtText()?`Saved on your phone at ${savedAtText()}`:"Saved on your phone"} · new times show when you're back online</div>}
           {onPeriod&&<div style={{marginBottom:8}}><LbSeg full value={period} onChange={onPeriod} options={[{val:"all",label:"All time"},{val:"year",label:"Past year"},{val:"2m",label:"Past 2 months"}]}/></div>}
           <div style={{display:"flex",alignItems:"center",justifyContent:onCat?"space-between":"flex-end",marginBottom:onCat?12:10}}>
             {onCat&&<LbSeg value={cat} onChange={onCat} options={[{val:"all",label:"All"},{val:"men",label:"Men"},{val:"women",label:"Women"}]}/>}
@@ -10412,8 +10464,9 @@ useEffect(()=>{
   
   useEffect(()=>{const el=containerRef.current;if(!el)return;const ro=new ResizeObserver(e=>setMapSize({w:e[0].contentRect.width,h:e[0].contentRect.height}));ro.observe(el);setMapSize({w:el.clientWidth,h:el.clientHeight});return()=>ro.disconnect();},[]);
   useEffect(()=>{
-  supabase.auth.getSession().then(({data:{session}})=>setUser(session?.user??null));
-  const {data:{subscription}}=supabase.auth.onAuthStateChange((ev,session)=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);setUser(session?.user??null);});
+  supabase.auth.getSession().then(({data:{session}})=>setUser(session?.user??storedAuthUser())).catch(()=>setUser(storedAuthUser()));
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{}); // lets Rivl open with no signal
+  const {data:{subscription}}=supabase.auth.onAuthStateChange((ev,session)=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);setUser(session?.user??(ev==="SIGNED_OUT"?null:storedAuthUser()));});
   return()=>subscription.unsubscribe();
 },[]);
 useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.eq.public,created_by.eq.${user.id}`).then(async({data})=>{if(!data)return;const{data:times}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id);const bests={};if(times)times.forEach(t=>{if(!bests[t.stage_id]||t.time_ms<bests[t.stage_id])bests[t.stage_id]=t.time_ms;});setStages(prev=>{const prevCrById={};prev.forEach(s=>{prevCrById[s.id]=s.cr;});return data.map(s=>({id:s.id,name:s.name,note:s.note||'',privacy:s.privacy,difficulty:s.difficulty||'blue',built_by:s.built_by||null,created_by:s.created_by,start:{lat:s.start_lat,lng:s.start_lng},finish:{lat:s.finish_lat,lng:s.finish_lng},line_coords:s.line_coords||null,time:bests[s.id]||null,cr:prevCrById[s.id]||false}));});});},[user,refreshTick]);
@@ -11071,6 +11124,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
+      <NetStatus tab={tab}/>
         {/* Tab bar */}
       <div style={{position:"fixed",bottom:"calc(env(safe-area-inset-bottom, 0px) + 16px)",left:24,right:24,visibility:coursePageId&&tab==="stages"?"hidden":"visible",background:"rgba(255,255,255,0.08)",WebkitBackdropFilter:"blur(10px) saturate(1.8)",backdropFilter:"blur(10px) saturate(1.8)",border:"1px solid rgba(255,255,255,0.5)",borderRadius:22,boxShadow:"0 6px 22px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.05)",display:"flex",alignItems:"center",padding:"6px 4px 5px",zIndex:50}}>
         {TABS.map(t=>{
