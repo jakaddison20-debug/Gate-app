@@ -8642,7 +8642,8 @@ function FeedStopNudge({stop,stageNo,onEaten,onLater}){
 
 function CourseBuilderSheet({stages,course,onClose,onSave}){
   const [name,setName]=useState(course?.name||"");
-  const [privacy,setPrivacy]=useState(course?.privacy||"group");
+  const [privacy,setPrivacy]=useState(course?.privacy==="group"?"private":(course?.privacy||"public"));
+  const [eventDate,setEventDate]=useState(course?.eventDate||"");
   const [selectedIds,setSelectedIds]=useState(course?.stageIds||[]);
   const [mode,setMode]=useState(course?.mode||"race");
   const [pickMode,setPickMode]=useState("list");
@@ -8731,7 +8732,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
               if(!stage)return null;
               return(
                 <div key={id} style={{display:"flex",alignItems:"center",gap:10,background:"white",border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:6}}>
-                  <div style={{width:24,height:24,borderRadius:"50%",background:C.blue,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,color:"white",flexShrink:0}}>{i+1}</div>
+                  <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
                   <div style={{flex:1,fontSize:13,fontWeight:500,color:C.text}}>{stage.name}</div>
                   <div style={{display:"flex",gap:4}}>
                     <button className="tap" onClick={e=>{e.stopPropagation();moveUp(i);}} style={{width:28,height:28,borderRadius:6,background:C.surface,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon.ChevronUp size={14} color={i===0?C.mutedL:C.text}/></button>
@@ -8759,17 +8760,22 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
           </div>
         )}
 
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>
-          {[{val:"private",label:"Private"},{val:"group",label:"Group"},{val:"public",label:"Public"}].map(p=>(
-            <button key={p.val} className="tap" onClick={()=>setPrivacy(p.val)} style={{background:privacy===p.val?`${C.blue}10`:C.surface,border:`1.5px solid ${privacy===p.val?C.blue:C.border}`,borderRadius:10,padding:"11px 8px",textAlign:"center",fontSize:13,fontWeight:privacy===p.val?600:400,color:privacy===p.val?C.blue:C.text,transition:"all 0.15s"}}>{p.label}</button>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Date · optional</div>
+        <input type="date" value={eventDate} min={new Date().toISOString().slice(0,10)} onChange={e=>setEventDate(e.target.value)} style={{width:"100%",boxSizing:"border-box",display:"block",minWidth:0,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"12px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:6}}/>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>Add a date and it shows under Planned, and mates can add it to their calendar.</div>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Who can join</div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:8}}>{privacy==="private"?"Only people with your join code can see it. The code is made when you create it.":"Shows in Courses for everyone."}</div>
+        <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,marginBottom:20}}>
+          {[{val:"public",label:"Public"},{val:"private",label:"Private"}].map(p=>(
+            <button key={p.val} className="tap" onClick={()=>setPrivacy(p.val)} style={{flex:1,borderRadius:9,background:privacy===p.val?"#fff":"none",border:"none",color:privacy===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:privacy===p.val?600:500,boxShadow:privacy===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
           ))}
         </div>
 
       </div>
 
       <div style={{padding:"12px 16px",borderTop:`1px solid ${C.border}`,flexShrink:0}}>
-        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,mode,times:{},bestPerStage:{},feedStops:feedStops.map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
-          {canSave?(course?"Save Changes":`Create ${mode==="mashup"?"Mashup":"Race"} Course`):"Select at least 2 stages"}
+        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,eventDate:eventDate||null,mode,times:{},bestPerStage:{},feedStops:feedStops.map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}course`):"Select at least 2 stages"}
         </button>
       </div>
     </div>
@@ -10098,6 +10104,48 @@ function JoinCourseSheet({onClose,onJoined}){
     </>
   );
 }
+// ---------- After creating a private course: join code, copy and share ----------
+function CourseCreatedSheet({course,onClose}){
+  const [copied,setCopied]=useState(false);
+  const code=course.joinCode;
+  const copy=async()=>{try{await navigator.clipboard.writeText(code);}catch(e){}setCopied(true);setTimeout(()=>setCopied(false),1800);};
+  const share=async()=>{
+    const text=`Join my course "${course.name}" on Rivl. Open Courses, tap Private, then Join course and enter ${fmtCode(code)}`;
+    if(navigator.share){try{await navigator.share({title:course.name,text});return;}catch(e){if(e&&e.name==="AbortError")return;}}
+    copy();
+  };
+  const pill={flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:8,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"11px 8px",color:C.text,fontSize:13.5,fontWeight:700};
+  return(
+    <>
+      <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:9000}} onClick={onClose}/>
+      <div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"22px 22px 0 0",zIndex:9001,paddingBottom:"calc(env(safe-area-inset-bottom,0px) + 16px)"}}>
+        <div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:38,height:5,borderRadius:3,background:"#DADAD6"}}/></div>
+        <div style={{display:"flex",alignItems:"center",padding:"8px 16px 12px",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{flex:1,fontSize:17,fontWeight:700,color:C.text}}>Course created</div>
+          <button className="tap" onClick={onClose} style={{background:"none",border:"none",fontSize:24,color:C.muted,lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>
+        <div style={{padding:16}}>
+          <div style={{textAlign:"center",padding:"6px 0 4px"}}>
+            <div style={{width:54,height:54,borderRadius:"50%",background:"#F0FDF4",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 12px"}}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg></div>
+            <div style={{fontSize:19,fontWeight:700,color:C.text}}>{course.name}</div>
+            <div style={{fontSize:13,color:C.muted,marginTop:2}}>{CM_MODE[course.mode||"race"]}{course.eventDate?` · ${new Date(String(course.eventDate).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
+          </div>
+          <div style={{margin:"18px 0 12px",border:`1px solid ${C.border}`,borderRadius:16,padding:16,textAlign:"center",background:"#FAFAF8"}}>
+            <div style={{fontSize:11,fontWeight:700,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Join code</div>
+            <div style={{fontSize:36,fontWeight:800,letterSpacing:4,margin:"6px 0 2px",color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtCode(code)}</div>
+            <div style={{fontSize:12,color:C.muted}}>Send this to your mates</div>
+          </div>
+          <div style={{display:"flex",gap:8,marginBottom:10}}>
+            <button className="tap" onClick={copy} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>{copied?"Copied":"Copy code"}</button>
+            <button className="tap" onClick={share} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share</button>
+          </div>
+          <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"14px 0 16px"}}>They open Courses, switch to Private and tap Join course.</div>
+          <button className="tap" onClick={onClose} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"14px 16px",color:C.text,fontSize:15,fontWeight:700}}>Done</button>
+        </div>
+      </div>
+    </>
+  );
+}
 function CourseCard({course,stages,stats,onOpen,onStart}){
   const cs=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
   const csKey=cs.map(s=>s.id).join(',');
@@ -11080,7 +11128,7 @@ export default function App(){
   const [showCourseBuilder,setShowCourseBuilder]=useState(false);
   const [stagesFilter,setStagesFilter]=useState("all");
   const [coursesFilter,setCoursesFilter]=useState("stages");
-  const [courseVis,setCourseVis]=useState("public");const [showJoin,setShowJoin]=useState(false);
+  const [courseVis,setCourseVis]=useState("public");const [showJoin,setShowJoin]=useState(false);const [createdCourse,setCreatedCourse]=useState(null);
   const [openCourseId,setOpenCourseId]=useState(null);
   const [coursePageId,setCoursePageId]=useState(null);
   const [courseStats,setCourseStats]=useState({});
@@ -11588,7 +11636,7 @@ if(showBikeSetup)return(
       <style>{STYLES}</style>
       <div style={{height:44,background:"#fff"}}/>
       <div style={{height:"calc(var(--app-h) - 44px)"}}>
-        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[]}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[]}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[]}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
+        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{data:ud,error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[],event_date:c.eventDate||null}).eq('id',c.id).select('join_code').single();if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[],eventDate:c.eventDate||null,joinCode:ud&&ud.join_code?ud.join_code:null}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[],event_date:c.eventDate||null}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(data.join_code)setCreatedCourse({id:data.id,name:c.name,mode:c.mode,eventDate:c.eventDate||null,joinCode:data.join_code});if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
       </div>
     </div>
   );
@@ -11852,6 +11900,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
 
       {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
+      {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
