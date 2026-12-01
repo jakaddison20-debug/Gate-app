@@ -58,6 +58,112 @@ function stageCheckpoints(line){
   for(let n=0;n<10;n++){const want=L*(0.05+n*0.1);while(j<line.length-2&&cum[j+1]<want)j++;const f=Math.min(1,Math.max(0,(want-cum[j])/Math.max(0.01,cum[j+1]-cum[j])));cps.push({lat:line[j].lat+(line[j+1].lat-line[j].lat)*f,lng:line[j].lng+(line[j+1].lng-line[j].lng)*f});}
   return cps;
 }
+// Stage guide: live mini map on the race screen + "Off the stage" alert
+const GUIDE_OFF_M=30;      // more than 30 m from the stage line...
+const GUIDE_OFF_MS=3000;   // ...for 3 s = off the stage
+const GUIDE_BACK_M=20;     // back within 20 m = back on
+const GUIDE_REPEAT_MS=10000; // repeat the alert every 10 s while off
+// closest point on the stage line; prefers the part of the line near where you were last (so hairpins don't jump ahead)
+function stageLineNear(line,pos,prevAlong){
+  if(!line||line.length<2)return null;
+  const kx=111320*Math.cos(pos.lat*Math.PI/180),ky=110540;
+  const segs=[];let acc=0;
+  for(let i=0;i<line.length-1;i++){
+    const a=line[i],b=line[i+1];
+    const ax=(a.lng-pos.lng)*kx,ay=(a.lat-pos.lat)*ky,bx=(b.lng-pos.lng)*kx,by=(b.lat-pos.lat)*ky;
+    const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy,len=Math.sqrt(l2);
+    const t=l2?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/l2)):0;
+    const x=ax+t*dx,y=ay+t*dy;
+    segs.push({d:Math.sqrt(x*x+y*y),along:acc+len*t,pt:{lat:a.lat+(b.lat-a.lat)*t,lng:a.lng+(b.lng-a.lng)*t}});
+    acc+=len;
+  }
+  const bestD=Math.min(...segs.map(s=>s.d));
+  const cand=segs.filter(s=>s.d<=bestD+10);
+  const pick=prevAlong==null?cand.reduce((p,s)=>s.d<p.d?s:p):cand.reduce((p,s)=>Math.abs(s.along-prevAlong)<Math.abs(p.along-prevAlong)?s:p);
+  return{...pick,total:acc};
+}
+function stageLineSlice(line,along){
+  const out=[[line[0].lng,line[0].lat]];let acc=0;
+  for(let i=1;i<line.length;i++){
+    const seg=haversine(line[i-1],line[i]);
+    if(acc+seg>=along){const f=seg?(along-acc)/seg:0;out.push([line[i-1].lng+(line[i].lng-line[i-1].lng)*f,line[i-1].lat+(line[i].lat-line[i-1].lat)*f]);return out;}
+    acc+=seg;out.push([line[i].lng,line[i].lat]);
+  }
+  return out;
+}
+let guideCtx=null;
+function unlockGuideAudio(){ // call from a tap (Arm Start Gate) so iPhone lets the alert play later
+  try{if(!guideCtx)guideCtx=new(window.AudioContext||window.webkitAudioContext)();if(guideCtx.state==="suspended")guideCtx.resume();const o=guideCtx.createOscillator(),g=guideCtx.createGain();g.gain.value=0.0001;o.connect(g);g.connect(guideCtx.destination);o.start();o.stop(guideCtx.currentTime+0.05);}catch(e){}
+  try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(" ");u.volume=0;window.speechSynthesis.speak(u);}}catch(e){}
+}
+function guideTone(f,ms,at){
+  try{if(!guideCtx)guideCtx=new(window.AudioContext||window.webkitAudioContext)();if(guideCtx.state==="suspended")guideCtx.resume();
+    const t=guideCtx.currentTime+(at||0),o=guideCtx.createOscillator(),g=guideCtx.createGain();o.type="sine";o.frequency.value=f;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.35,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+ms/1000);
+    o.connect(g);g.connect(guideCtx.destination);o.start(t);o.stop(t+ms/1000+0.02);}catch(e){}
+}
+function guideSay(text){try{if(!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(text);u.lang="en-GB";u.rate=1.05;window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
+function guideOffAlert(){guideTone(440,160);guideTone(440,160,0.24);setTimeout(()=>guideSay("Off the stage"),520);}
+function guideBackAlert(){guideTone(1320,180);}
+function RaceGuideMap({stage,guide}){
+  const box=useRef(null),map=useRef(null),mk=useRef({}),ready=useRef(false),gRef=useRef(guide);
+  gRef.current=guide;
+  const line=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
+  const total=useMemo(()=>{let t=0;for(let i=1;i<line.length;i++)t+=haversine(line[i-1],line[i]);return t;},[stage.id]);
+  const none={type:'FeatureCollection',features:[]};
+  const draw=()=>{
+    const m=map.current,g=gRef.current,M=mk.current;if(!ready.current||!m||!M.me)return;
+    if(!g||!g.pos){M.me.getElement().style.display="none";return;}
+    M.me.setLngLat([g.pos.lng,g.pos.lat]);M.me.getElement().style.display="block";
+    if(m.getSource('g-done'))m.getSource('g-done').setData(g.along>1?{type:'Feature',geometry:{type:'LineString',coordinates:stageLineSlice(line,g.along)}}:none);
+    if(g.off){M.leave.setLngLat([g.off.at.lng,g.off.at.lat]);M.leave.getElement().style.display="block";if(m.getSource('g-off'))m.getSource('g-off').setData({type:'Feature',geometry:{type:'LineString',coordinates:[[g.pos.lng,g.pos.lat],[g.off.at.lng,g.off.at.lat]]}});}
+    else{M.leave.getElement().style.display="none";if(m.getSource('g-off'))m.getSource('g-off').setData(none);}
+    if(total>1500)m.easeTo({center:[g.pos.lng,g.pos.lat],zoom:16,duration:800}); // long stages: follow you
+  };
+  useEffect(()=>{
+    const token=import.meta.env.VITE_MAPBOX_TOKEN;if(!token)return;let dead=false;
+    import('https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js').then(()=>{
+      if(dead||!box.current)return;
+      const mb=window.mapboxgl;mb.accessToken=token;
+      const m=new mb.Map({container:box.current,style:'mapbox://styles/mapbox/outdoors-v12',center:[stage.start.lng,stage.start.lat],zoom:15,interactive:false,attributionControl:false});
+      map.current=m;
+      const dot=css=>{const el=document.createElement('div');el.style.cssText=css;return el;};
+      m.on('load',()=>{
+        const ll=line.map(c=>[c.lng,c.lat]),col=courseDiffColor(stage);
+        m.addSource('g-line',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:ll}}});
+        m.addLayer({id:'g-case',type:'line',source:'g-line',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#fff','line-width':9}});
+        m.addLayer({id:'g-line',type:'line',source:'g-line',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':col,'line-width':5}});
+        m.addSource('g-done',{type:'geojson',data:none});
+        m.addLayer({id:'g-done',type:'line',source:'g-done',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#fff','line-width':5,'line-opacity':0.55}});
+        m.addSource('g-off',{type:'geojson',data:none});
+        m.addLayer({id:'g-off',type:'line',source:'g-off',paint:{'line-color':'#DC2626','line-width':2,'line-dasharray':[2,2]}});
+        mk.current.start=new mb.Marker({element:dot(`width:16px;height:16px;border-radius:50%;background:${col};border:3px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.3);`)}).setLngLat(ll[0]).addTo(m);
+        mk.current.finish=new mb.Marker({element:dot('width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #1A1A1A;box-shadow:0 1px 3px rgba(0,0,0,0.3);')}).setLngLat(ll[ll.length-1]).addTo(m);
+        mk.current.leave=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;border:3px solid #DC2626;background:rgba(255,255,255,0.6);display:none;')}).setLngLat(ll[0]).addTo(m);
+        mk.current.me=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;background:#2563EB;border:3.5px solid #fff;box-shadow:0 0 0 12px rgba(37,99,235,0.18);display:none;')}).setLngLat(ll[0]).addTo(m);
+        const lats=line.map(c=>c.lat),lngs=line.map(c=>c.lng);
+        m.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:{top:52,bottom:24,left:28,right:28},duration:0});
+        ready.current=true;draw();
+      });
+    });
+    return()=>{dead=true;ready.current=false;mk.current={};if(map.current){map.current.remove();map.current=null;}};
+  },[stage.id]);
+  useEffect(()=>{draw();},[guide]);
+  const off=guide&&guide.off,back=guide&&guide.back&&!off;
+  const ic=d=><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+  const banner=(bg,icon,t,s)=><div style={{position:"absolute",left:10,right:10,top:10,display:"flex",alignItems:"center",gap:10,background:bg,color:"#fff",borderRadius:14,padding:"10px 12px",boxShadow:"0 4px 14px rgba(0,0,0,0.25)"}}><div style={{width:32,height:32,borderRadius:10,background:"rgba(255,255,255,0.18)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{icon}</div><div style={{minWidth:0}}><div style={{fontSize:14,fontWeight:800}}>{t}</div><div style={{fontSize:12,opacity:0.85,marginTop:1}}>{s}</div></div></div>;
+  const toGo=guide&&guide.rem!=null?formatDist(Math.max(10,Math.round(guide.rem/10)*10)):null;
+  return(<>
+    <div style={{position:"relative",margin:"0 16px",height:"min(250px, 30vh)",borderRadius:18,overflow:"hidden",border:`2px solid ${off?"#F87171":"rgba(255,255,255,0.12)"}`,background:C.mapBase,flexShrink:0}}>
+      <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
+      <div ref={box} style={{width:"100%",height:"100%"}}/>
+      {off?banner("#DC2626",ic(<><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></>),"Off the stage",`${Math.round(off.d)} m off the line · head back to the red circle`)
+      :back?banner("#16A34A",ic(<path d="M5 12l5 5 9-10"/>),"Back on the stage",toGo?`Keep going · ${toGo} to go`:"Keep going")
+      :<div style={{position:"absolute",top:10,left:10,display:"inline-flex",alignItems:"center",gap:6,background:"rgba(255,255,255,0.94)",color:C.text,borderRadius:999,padding:"6px 11px",fontSize:13,fontWeight:800,boxShadow:"0 2px 8px rgba(0,0,0,0.18)",fontVariantNumeric:"tabular-nums"}}>{toGo?<>{toGo} <span style={{fontWeight:600,color:C.muted}}>to go</span></>:<span style={{fontWeight:600,color:C.muted}}>Finding you…</span>}</div>}
+    </div>
+    {off&&<div style={{position:"fixed",inset:0,pointerEvents:"none",zIndex:101,boxShadow:"inset 0 0 0 6px rgba(220,38,38,0.85)"}}/>}
+  </>);
+}
 function stageRemainingM(line,pos){
   if(!line||line.length<2)return null;
   let k=0,bd=Infinity;line.forEach((p,i)=>{const d=haversine(p,pos);if(d<bd){bd=d;k=i;}});
@@ -8457,6 +8563,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const prevGpsRef=useRef(null);
   const handRef=useRef(null); // "Finish here": saves the run, only set when it's allowed
   const [hand,setHand]=useState(null); // {ok,msg,ms} for the Finish here button
+  const [guide,setGuide]=useState(null); // stage guide: where you are on the stage line, off the stage or not
   const [handAsk,setHandAsk]=useState(null); // time shown in the "Save this run?" sheet
   const traceRef=useRef([]);
     const [introDist,setIntroDist]=useState(null);
@@ -8578,7 +8685,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
 useEffect(()=>{if(!armed||phase==="split"||phase==="done"||phase==="modeIntro")setTouchLocked(false);},[armed,phase]);
 const armCheckRef=useRef(false);
 const tryArm=()=>{
-  const go=()=>{setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
+  const go=()=>{unlockGuideAudio();setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
   if(armCheckRef.current)return;
   if(!navigator.geolocation||!currentStage||!currentStage.start){go();return;}
   armCheckRef.current=true;
@@ -8620,10 +8727,25 @@ if(saveTime&&!isPractice){
   const gate=currentStage.finish;
   const line=currentStage.line_coords||currentStage.lineCoords||null;
   const tracker=makeGateTracker(gate,FINISH_GATE_RADIUS,lineDirAt(line,gate));
+  setGuide(null);
   let prev=null,near=null,done=false,id=null;
   const gs={fixes:0,rough:0,junk:0,closest:null,lastTs:null};
   let lastMoveTs=Date.now(),nearMv=null; // last time you were moving, and your closest moving point to the finish
   const cps=stageCheckpoints(line);let cpNext=0,cpHit=0,hNear=null; // Finish here: checkpoints passed in order + closest moving point within 60 m
+  let gAlong=null,gOnPt=null,gOffSince=null,gOff=null,gLastAlert=0,gBackUntil=0; // stage guide
+  const guideStep=loc=>{
+    const n=stageLineNear(line,loc,gAlong);
+    if(!n){setGuide({pos:{lat:loc.lat,lng:loc.lng},along:0,rem:haversine(loc,gate),off:null,back:false});return;}
+    const now=Date.now();
+    if(!gOff){
+      if(n.d>GUIDE_OFF_M){if(gOffSince===null)gOffSince=now;if(now-gOffSince>=GUIDE_OFF_MS){gOff={at:gOnPt||n.pt};gLastAlert=now;guideOffAlert();logEvent(user?.id,"guide_off","Off the stage",currentStage?.id,{d:Math.round(n.d)});}}
+      else gOffSince=null;
+    }else if(n.d<=GUIDE_BACK_M){gOff=null;gOffSince=null;gBackUntil=now+3000;guideBackAlert();}
+    else if(now-gLastAlert>=GUIDE_REPEAT_MS){gLastAlert=now;guideOffAlert();}
+    if(n.d<=GUIDE_OFF_M){gAlong=n.along;gOnPt=n.pt;}
+    const al=gAlong===null?0:gAlong;
+    setGuide({pos:{lat:loc.lat,lng:loc.lng},along:al,rem:Math.max(0,n.total-al),off:gOff?{d:n.d,at:gOff.at}:null,back:now<gBackUntil});
+  };
   const handState=()=>{
     if(done)return;
     const lf=prevGpsRef.current;
@@ -8686,6 +8808,7 @@ if(saveTime&&!isPractice){
     }
     
     prev=loc;prevGpsRef.current=loc;
+    guideStep(loc);
     if(mvN){lastMoveTs=loc.ts;if(c.d<=FINISH_STOP_M&&c.ts-startTimeRef.current>=FINISH_MIN_MS){const remS=stageRemainingM(line,loc);if((remS===null||remS<=FINISH_END_M)&&(!nearMv||(!nearMv.left&&c.d<nearMv.d)))nearMv={d:c.d,ts:c.ts};}if(nearMv&&!nearMv.left&&haversine(loc,gate)>nearMv.d+10)nearMv.left=true;} // first pass only: riding back towards the pin later can't move your time
     if(near&&haversine(loc,gate)>=near.d+FINISH_LEAVE_M)finish(near.ts,"safety_net",{closest_m:Math.round(near.d)});
     handState();
@@ -8981,13 +9104,14 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
           </div>
           <div style={{display:"flex",gap:6}}>{courseStages.map((_,i)=><div key={i} style={{width:8,height:8,borderRadius:"50%",background:i<stageIndex?"#16A34A":i===stageIndex?"white":"rgba(255,255,255,0.2)"}}/>)}</div>
         </div>
+        <RaceGuideMap stage={currentStage} guide={guide}/>
         <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
           {isPractice&&<div style={{fontSize:12,color:"rgba(255,255,255,0.5)",marginBottom:8,fontWeight:600}}>NOT TIMED — JUST RIDE</div>}
-          <div style={{fontSize:11,fontWeight:600,color:"rgba(255,255,255,0.4)",letterSpacing:3,marginBottom:16}}>{isPractice?"PRACTICE TIME":"ELAPSED"}</div>
-          <div style={{fontSize:72,fontWeight:800,color:isPractice?"rgba(255,255,255,0.5)":"white",fontVariantNumeric:"tabular-nums",letterSpacing:-2}}>{formatTime(timerMs)}</div>
+          <div style={{fontSize:11,fontWeight:600,color:"rgba(255,255,255,0.4)",letterSpacing:3,marginBottom:10}}>{isPractice?"PRACTICE TIME":"ELAPSED"}</div>
+          <div style={{fontSize:60,fontWeight:800,color:isPractice?"rgba(255,255,255,0.5)":"white",fontVariantNumeric:"tabular-nums",letterSpacing:-2}}>{formatTime(timerMs)}</div>
           {isMashup&&bestPerStage[currentStage.id]&&<div style={{marginTop:16,fontSize:13,color:"rgba(255,255,255,0.5)"}}>Best: {formatTime(bestPerStage[currentStage.id])}</div>}
           {!isPractice&&splits.length>0&&<div style={{marginTop:8,fontSize:13,color:"rgba(255,255,255,0.4)"}}>Running total: {formatTime(splits.reduce((a,s)=>a+s.time,0)+timerMs)}</div>}
-          <div style={{marginTop:32,display:"flex",alignItems:"center",gap:8}}>
+          <div style={{marginTop:14,display:"flex",alignItems:"center",gap:8}}>
             <div style={{width:10,height:10,borderRadius:"50%",background:C.red,animation:isPractice?"none":"recPulse 1.5s infinite"}}/>
             <div style={{fontSize:13,color:"rgba(255,255,255,0.5)",fontWeight:500}}>{isPractice?"PRACTICE":"TIMING ACTIVE"}</div>
           </div>
