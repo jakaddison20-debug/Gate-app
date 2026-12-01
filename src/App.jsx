@@ -530,18 +530,18 @@ function queueOfflineTime(entry){const q=getOfflineTimesQueue();q.push(entry);sa
 function newClientId(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(e){}return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12);}
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
 async function saveCourseResult(e){
-  const recQ=await supabase.from('course_results').select('total_time_ms').eq('course_id',e.course_id).order('total_time_ms',{ascending:true}).limit(1);
+  let rq=supabase.from('course_results').select('total_time_ms').eq('course_id',e.course_id);if(e.day_no)rq=rq.eq('day_no',e.day_no);const recQ=await rq.order('total_time_ms',{ascending:true}).limit(1);
   if(recQ.error)throw recQ.error;
   const rec=recQ.data;
   const record=!rec||!rec.length||e.total_time_ms<rec[0].total_time_ms;
   const base={course_id:e.course_id,user_id:e.user_id,total_time_ms:e.total_time_ms,mode:e.mode};
-  const payload={...base,splits:e.splits,client_id:e.client_id,day:e.day||null};
+  const payload={...base,splits:e.splits,client_id:e.client_id,day:e.day||null,day_no:e.day_no||null};
   let res;
   for(let k=0;k<4;k++){ // if a column hasn't been added in Supabase yet, save without it
     res=await supabase.from('course_results').insert(payload).select('id').single();
     if(!res.error||res.error.code==='23505')break;
     const m=String(res.error.message||"");
-    const bad=["day","client_id","splits"].find(f=>f in payload&&(m.includes(`'${f}'`)||m.includes(`"${f}"`)));
+    const bad=["day","client_id","splits","day_no"].find(f=>f in payload&&(m.includes(`'${f}'`)||m.includes(`"${f}"`)));
     if(!bad)break;
     delete payload[bad];
   }
@@ -3521,9 +3521,11 @@ function MfSeg({options,value,onChange}){
     </div>
   );
 }
-function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
+function MapFilters({diff,setDiff,mf,setMf,count,units,cst,inline}){
   const [open,setOpen]=useState(false);
-  const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+  const [pos,setPos]=useState(null);const btnRef=useRef(null);
+  const toggleOpen=()=>{if(inline&&!open&&btnRef.current)setPos(btnRef.current.getBoundingClientRect().bottom+8);setOpen(!open);};
   const imp=units==="imperial",mx=mfLenMax(units),N=mx*10,uLab=imp?"mi":"km";
   const lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
   const setLen=(a,b)=>setMf({...mf,len:[a/N,b/N]});
@@ -3540,13 +3542,13 @@ function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
 .mfr::-moz-range-track{background:none;height:30px}
 .mfr::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);margin-top:4px;cursor:pointer}
 .mfr::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);cursor:pointer}`}</style>
-      <button className="tap" onClick={()=>setOpen(!open)} aria-label="Filters" style={{position:"absolute",left:2,top:0,height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open?"none":"blur(18px)",WebkitBackdropFilter:open?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
+<button className="tap" ref={btnRef} onClick={toggleOpen} aria-label="Filters" style={{...(inline?{position:"relative",flexShrink:0}:{position:"absolute",left:2,top:0}),height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open||inline?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open||inline?"none":"blur(18px)",WebkitBackdropFilter:open||inline?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:inline?"1px solid #E4E4E1":"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":inline?"none":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filters
         {n>0&&<span style={{minWidth:18,height:18,borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{n}</span>}
       </button>
-      {open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:0}}/>}
+{open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:inline?59:0}}/>}
       {open&&(
-        <div style={{position:"absolute",left:0,right:0,top:46,zIndex:2,background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:"calc(100vh - 230px)",overflowY:"auto"}}>
+        <div style={{...(inline?{position:"fixed",left:16,right:16,top:pos==null?150:pos,zIndex:60}:{position:"absolute",left:0,right:0,top:46,zIndex:2}),background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:inline?`calc(100vh - ${(pos||150)+90}px)`:"calc(100vh - 230px)",overflowY:"auto"}}>
           <div style={sec}>
             <div style={h4}>Difficulty</div>
             <div style={{display:"flex",gap:6,overflowX:"auto"}}>
@@ -3584,6 +3586,25 @@ function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
         </div>
       )}
     </>
+  );
+}
+// Small chips under the Stages filter row showing what is switched on (tap one to drop it)
+function MfChips({diff,setDiff,mf,setMf,units}){
+  if(!mfActiveCount(diff,mf))return null;
+  const keys=Object.keys(diff),mx=mfLenMax(units),N=mx*10,lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
+  const lenTxt=(lo/10).toFixed(1)+" – "+(hi>=N?mx+"+":(hi/10).toFixed(1))+" "+(units==="imperial"?"mi":"km");
+  const chip={flex:"none",display:"flex",alignItems:"center",gap:6,height:28,padding:"0 8px 0 11px",borderRadius:14,background:C.surface,border:`1px solid ${C.border}`,fontSize:12.5,fontWeight:500,color:C.text,whiteSpace:"nowrap"};
+  const x=<span style={{color:"#9A9A98",fontSize:15,lineHeight:1,marginTop:-1}}>×</span>;
+  const items=[];
+  if(keys.length)items.push(<button key="d" className="tap" onClick={()=>setDiff({})} style={chip}>{DIFFICULTIES.filter(d=>diff[d.val]).map(d=><TallDiamond key={d.val} color={d.color} size={13}/>)}{x}</button>);
+  if(mf.len[0]>0||mf.len[1]<1)items.push(<button key="l" className="tap" onClick={()=>setMf({...mf,len:[0,1]})} style={chip}>{lenTxt}{x}</button>);
+  if(mf.seen!=="all")items.push(<button key="s" className="tap" onClick={()=>setMf({...mf,seen:"all"})} style={chip}>{({new:"Not ridden yet",ridden:"Ridden",crown:"My crowns"})[mf.seen]}{x}</button>);
+  if(mf.cond!=="any")items.push(<button key="c" className="tap" onClick={()=>setMf({...mf,cond:"any"})} style={chip}>{({dry:"Dry",notwet:"Dry or damp"})[mf.cond]}{x}</button>);
+  return(
+    <div style={{width:"100%",display:"flex",alignItems:"center",gap:6,overflowX:"auto",marginTop:8}}>
+      {items}
+      <button className="tap" onClick={()=>{setDiff({});setMf(MF_DEFAULT);}} style={{flex:"none",background:"none",border:"none",fontSize:12.5,fontWeight:600,color:C.muted,padding:"0 6px"}}>Clear</button>
+    </div>
   );
 }
 let TC_ID=0;
@@ -8621,8 +8642,17 @@ function FeedStopNudge({stop,stageNo,onEaten,onLater}){
 
 function CourseBuilderSheet({stages,course,onClose,onSave}){
   const [name,setName]=useState(course?.name||"");
-  const [privacy,setPrivacy]=useState(course?.privacy||"group");
-  const [selectedIds,setSelectedIds]=useState(course?.stageIds||[]);
+  const [privacy,setPrivacy]=useState(course?.privacy==="group"?"private":(course?.privacy||"public"));
+  const [eventDate,setEventDate]=useState(course?.eventDate||"");
+  const [len,setLen]=useState(course&&Array.isArray(course.days)&&course.days.length?"multi":"single");
+  const [days,setDays]=useState(course&&Array.isArray(course.days)&&course.days.length?course.days.map(d=>({date:d.date||"",ids:d.stageIds||[]})):[{date:"",ids:[]},{date:"",ids:[]}]);
+  const [activeDay,setActiveDay]=useState(0);
+  const [singleIds,setSingleIds]=useState(course&&!(Array.isArray(course.days)&&course.days.length)?(course.stageIds||[]):[]);
+  const pickRef=useRef(null);
+  const multi=len==="multi";
+  const selectedIds=multi?((days[activeDay]||{}).ids||[]):singleIds;
+  const setSelectedIds=fn=>multi?setDays(ds=>ds.map((d,i)=>i===activeDay?{...d,ids:typeof fn==="function"?fn(d.ids):fn}:d)):setSingleIds(fn);
+  const pickLen=v=>{if(v===len)return;if(v==="multi"){setPrivacy("private");setDays(ds=>ds.map((d,i)=>i===0&&!d.ids.length&&!d.date?{date:eventDate||"",ids:singleIds}:d));setActiveDay(0);}setLen(v);};
   const [mode,setMode]=useState(course?.mode||"race");
   const [pickMode,setPickMode]=useState("list");
   const [feedStops,setFeedStops]=useState(course?.feedStops||[]);
@@ -8631,7 +8661,9 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
   const moveUp=i=>{if(i===0)return;setSelectedIds(prev=>{const a=[...prev];[a[i-1],a[i]]=[a[i],a[i-1]];return a;});};
   const moveDown=i=>setSelectedIds(prev=>{if(i===prev.length-1)return prev;const a=[...prev];[a[i],a[i+1]]=[a[i+1],a[i]];return a;});
   const totalDist=selectedIds.reduce((acc,id)=>{const s=stages.find(x=>x.id===id);return s?acc+haversine(s.start,s.finish):acc;},0);
-  const canSave=name.trim()&&selectedIds.length>=2;
+  const allIds=multi?days.flatMap(d=>d.ids):selectedIds;
+  const sortedDays=[...days].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const canSave=name.trim()&&(multi?(days.every(d=>d.date&&d.ids.length>=2)&&new Set(allIds).size>=2):selectedIds.length>=2);
   const rootRef=useRef(null);
   useEffect(()=>{const hd=rootRef.current;const el=hd&&hd.parentElement,sc=hd&&hd.nextElementSibling;if(!el||!sc)return;let y0=0;const ts=e=>{y0=e.touches[0].clientY;};const tm=e=>{const t=e.target;if(t.closest&&t.closest('.mapboxgl-map'))return;const dy=e.touches[0].clientY-y0;if(!sc.contains(t)){e.preventDefault();return;}if((sc.scrollTop<=0&&dy>0)||(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-1&&dy<0))e.preventDefault();};el.addEventListener('touchstart',ts,{passive:true});el.addEventListener('touchmove',tm,{passive:false});return()=>{el.removeEventListener('touchstart',ts);el.removeEventListener('touchmove',tm);};},[]);
 
@@ -8648,9 +8680,38 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
       <div style={{flex:1,overflowY:"auto",padding:"16px"}}>
 
         <input value={name} onChange={e=>setName(e.target.value)} placeholder="Course name e.g. Sunday Enduro" style={{width:"100%",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:20}}/>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Length</div>
+        <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,marginBottom:6}}>
+          {[{val:"single",label:"Single day"},{val:"multi",label:"Multi-day"}].map(p=>(
+            <button key={p.val} className="tap" onClick={()=>pickLen(p.val)} style={{flex:1,borderRadius:9,background:len===p.val?"#fff":"none",border:"none",color:len===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:len===p.val?600:500,boxShadow:len===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
+          ))}
+        </div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>{multi?"Several days, different stages each day. Day results plus an overall total.":"One set of stages, ridden in one go."}</div>
+        {multi&&(
+          <div style={{marginBottom:20}}>
+            <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Days</div>
+            {days.map((d,i)=>(
+              <div key={i} style={{border:`1.5px solid ${activeDay===i?C.blue:C.border}`,borderRadius:14,padding:12,marginBottom:10,background:"#fff"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                  <div style={{fontSize:14,fontWeight:700,color:C.text,flex:1}}>Day {i+1}</div>
+                  <input type="date" value={d.date} min={new Date().toISOString().slice(0,10)} onChange={e=>{const v=e.target.value;setDays(ds=>ds.map((x,j)=>j===i?{...x,date:v}:x));}} style={{boxSizing:"border-box",minWidth:0,width:150,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"8px 10px",fontSize:13.5,color:C.text,background:C.surface}}/>
+                  {days.length>2&&<button className="tap" onClick={()=>{setDays(ds=>ds.filter((_,j)=>j!==i));setActiveDay(0);}} style={{width:28,height:28,borderRadius:6,background:C.surface,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",color:C.muted,fontSize:15,flexShrink:0}}>×</button>}
+                </div>
+                {d.ids.map((id,j)=>{const st=stages.find(s=>s.id===id);return st?(
+                  <div key={id} style={{display:"flex",alignItems:"center",gap:10,padding:"5px 0"}}>
+                    <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{j+1}</div>
+                    <div style={{fontSize:13.5,fontWeight:500,color:C.text}}>{st.name}</div>
+                  </div>):null;})}
+                <button className="tap" onClick={()=>{setActiveDay(i);setTimeout(()=>{pickRef.current&&pickRef.current.scrollIntoView({behavior:"smooth",block:"start"});},60);}} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:10,fontSize:13.5,fontWeight:700,color:C.text,marginTop:d.ids.length?6:0}}><span style={{color:C.blue,fontSize:17,lineHeight:1}}>+</span>{d.ids.length?"Edit stages":"Add stages"}</button>
+              </div>
+            ))}
+            {days.length<7&&<button className="tap" onClick={()=>{setDays(ds=>[...ds,{date:"",ids:[]}]);setActiveDay(days.length);}} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:11,fontSize:14,fontWeight:700,color:C.text}}><span style={{color:C.blue,fontSize:18,lineHeight:1}}>+</span>Add day</button>}
+            <div ref={pickRef}/>
+          </div>
+        )}
 
-        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Course Mode</div>
-        <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:20}}>
+        {!multi&&<div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Course Mode</div>}
+        <div style={{display:multi?"none":"flex",flexDirection:"column",gap:8,marginBottom:20}}>
           {COURSE_MODES.map(m=>(
             <button key={m.id} className="tap" onClick={()=>setMode(m.id)} style={{display:"flex",alignItems:"flex-start",gap:12,background:mode===m.id?`${C.blue}10`:C.surface,border:`1.5px solid ${mode===m.id?C.blue:C.border}`,borderRadius:14,padding:"14px 16px",textAlign:"left",transition:"all 0.15s"}}>
               <div style={{width:24,flexShrink:0,display:"flex",alignItems:"center"}}><m.Ic size={20} color={mode===m.id?C.blue:C.muted}/></div>
@@ -8664,7 +8725,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
         </div>
 
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-          <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Select Stages ({selectedIds.length} selected)</div>
+          <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>{multi?`Day ${activeDay+1} stages`:"Select Stages"} ({selectedIds.length} selected)</div>
           <div style={{display:"flex",background:C.surface,borderRadius:8,padding:2}}>
             {["list","map"].map(m=>(
               <button key={m} className="tap" onClick={()=>setPickMode(m)} style={{padding:"5px 10px",borderRadius:6,background:pickMode===m?"#fff":"none",border:"none",fontSize:11,fontWeight:pickMode===m?600:400,color:pickMode===m?C.text:C.muted,boxShadow:pickMode===m?"0 1px 3px rgba(0,0,0,0.1)":"none"}}>{m==="list"?"List":"Map"}</button>
@@ -8710,7 +8771,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
               if(!stage)return null;
               return(
                 <div key={id} style={{display:"flex",alignItems:"center",gap:10,background:"white",border:`1px solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:6}}>
-                  <div style={{width:24,height:24,borderRadius:"50%",background:C.blue,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,color:"white",flexShrink:0}}>{i+1}</div>
+                  <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
                   <div style={{flex:1,fontSize:13,fontWeight:500,color:C.text}}>{stage.name}</div>
                   <div style={{display:"flex",gap:4}}>
                     <button className="tap" onClick={e=>{e.stopPropagation();moveUp(i);}} style={{width:28,height:28,borderRadius:6,background:C.surface,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon.ChevronUp size={14} color={i===0?C.mutedL:C.text}/></button>
@@ -8738,17 +8799,22 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
           </div>
         )}
 
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>
-          {[{val:"private",label:"Private"},{val:"group",label:"Group"},{val:"public",label:"Public"}].map(p=>(
-            <button key={p.val} className="tap" onClick={()=>setPrivacy(p.val)} style={{background:privacy===p.val?`${C.blue}10`:C.surface,border:`1.5px solid ${privacy===p.val?C.blue:C.border}`,borderRadius:10,padding:"11px 8px",textAlign:"center",fontSize:13,fontWeight:privacy===p.val?600:400,color:privacy===p.val?C.blue:C.text,transition:"all 0.15s"}}>{p.label}</button>
+        {!multi&&<div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Date · optional</div>}
+        {!multi&&<input type="date" value={eventDate} min={new Date().toISOString().slice(0,10)} onChange={e=>setEventDate(e.target.value)} style={{width:"100%",boxSizing:"border-box",display:"block",minWidth:0,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"12px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:6}}/>}
+        {!multi&&<div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>Add a date and it shows under Planned, and mates can add it to their calendar.</div>}
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Who can join</div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:8}}>{privacy==="private"?(multi?"Multi-day events are private for now. ":"")+"Only people with your join code can see it. The code is made when you create it.":"Shows in Courses for everyone."}</div>
+        <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,marginBottom:20}}>
+          {[{val:"public",label:"Public"},{val:"private",label:"Private"}].map(p=>(
+            <button key={p.val} className="tap" onClick={()=>{if(multi&&p.val==="public")return;setPrivacy(p.val);}} style={{opacity:multi&&p.val==="public"?0.4:1,flex:1,borderRadius:9,background:privacy===p.val?"#fff":"none",border:"none",color:privacy===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:privacy===p.val?600:500,boxShadow:privacy===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
           ))}
         </div>
 
       </div>
 
       <div style={{padding:"12px 16px",borderTop:`1px solid ${C.border}`,flexShrink:0}}>
-        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,mode,times:{},bestPerStage:{},feedStops:feedStops.map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
-          {canSave?(course?"Save Changes":`Create ${mode==="mashup"?"Mashup":"Race"} Course`):"Select at least 2 stages"}
+        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:multi?[...new Set(allIds)]:selectedIds,privacy:multi?"private":privacy,eventDate:multi?((sortedDays[0]||{}).date||null):(eventDate||null),days:multi?sortedDays.map(d=>({date:d.date,stageIds:d.ids})):null,mode:multi?"race":mode,times:{},bestPerStage:{},feedStops:(multi?[]:feedStops).map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}${multi?"event":"course"}`):(multi?"Every day needs a date and 2 stages":"Select at least 2 stages")}
         </button>
       </div>
     </div>
@@ -9238,7 +9304,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const isPractice=course.mode==="practice";
   const isMashup=course.mode==="mashup";
 
-  const progressKey=`gate_progress_${course.id}_${user.id}`;
+  const progressKey=`gate_progress_${course.id}${course.day_no?"_d"+course.day_no:""}_${user.id}`;
   const dayKey=progressKey+"_day"; // race day: the rides between stages, kept on the phone until the course is saved
   const savedProgress=(()=>{try{const s=JSON.parse(localStorage.getItem(progressKey));if(s&&Date.now()-s.savedAt<12*3600*1000)return s;}catch(e){}return null;})();
 
@@ -9597,7 +9663,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
     const base=raceBase.current;
     const sp=splits.map(s=>({stage_id:s.stageId,name:s.name,time_ms:s.time,prev_best_ms:base.stageBest[s.stageId]??null}));
     const cid=newClientId();setCourseCid(cid);
-    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,day:dayForSave(),created_at:new Date().toISOString()});
+    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,day:dayForSave(),day_no:course.day_no||null,created_at:new Date().toISOString()});
     try{const p=JSON.parse(localStorage.getItem(progressKey));if(p){p.courseSaved=true;localStorage.setItem(progressKey,JSON.stringify(p));}}catch(e){}
     await syncOfflineTimes();
     onActivity&&onActivity();
@@ -9922,6 +9988,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
   if(phase==="done"){
     const finalTotal=isPractice?null:isMashup?mashupTotal:splits.reduce((a,s)=>a+s.time,0);
     const saveRaceResults=async()=>{if(!isMashup&&!isPractice){if(!courseSavedRef.current)await saveCourseRun();try{localStorage.removeItem(progressKey);}catch(e){}onFinish();return;}if(totalStages>1){const{error}=await supabase.from('course_results').insert({course_id:course.id,user_id:user.id,total_time_ms:finalTotal,mode:course.mode});if(error){alert("Couldn't save course result: "+error.message);}else{logEvent(user.id,'course_finish',`finished ${course.name} · ${formatTime(finalTotal)}`,null,{course_id:course.id,total_time_ms:finalTotal,stage_count:totalStages}).then(()=>onActivity&&onActivity());}}try{localStorage.removeItem(progressKey);}catch(e){}onFinish();};
+    if(course.day_no&&!isPractice&&!isMashup)return <EventDayComplete course={course} courseStages={courseStages} splits={splits} user={user} onDone={saveRaceResults}/>;
     if(!isPractice&&!isMashup&&totalStages>1)return <CourseResults course={course} courseStages={courseStages} splits={splits} user={user} day={dayRef.current} savedCid={courseCid} liveChallenges={liveChallenges} addedRuns={addedRuns} onDone={saveRaceResults}/>;
     if(!isPractice&&!isMashup)return <RaceComplete base={raceBase.current} course={course} splits={splits} courseStages={courseStages} totalStages={totalStages} onSave={saveRaceResults} user={user} liveChallenges={liveChallenges} addedRuns={addedRuns} savedCid={courseCid}/>;
     const headerBg=isPractice?"#15803D":isMashup?C.blue:C.orange;
@@ -9982,6 +10049,184 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 }
 
 // ── Course Card ───────────────────────────────────────────────────────────────
+// ---------- Private courses: Join course button, Planned list, Join sheet ----------
+const fmtCode=c=>c?`${String(c).slice(0,3)} ${String(c).slice(3)}`:"";
+const daysTo=d=>{if(!d)return null;const t=new Date();t.setHours(0,0,0,0);return Math.round((new Date(String(d).slice(0,10)+"T00:00:00")-t)/86400000);};
+const CM_MON=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+const CM_MODE={practice:"Practice",race:"Race",mashup:"Mashup"};
+const cmSec=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"16px 0 8px"}}>{t}</div>;
+function CoursesPrivateTop({courses,userId,onJoin,onOpen}){
+  const planned=courses.filter(c=>c.eventDate&&daysTo(c.eventDate)>=0).sort((a,b)=>String(a.eventDate).localeCompare(String(b.eventDate)));
+  return(
+    <div>
+      <button className="tap" onClick={onJoin} style={{width:"100%",display:"flex",alignItems:"center",gap:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"13px 14px",textAlign:"left",color:C.text}}>
+        <div style={{width:34,height:34,borderRadius:10,background:`${C.blue}15`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="M11.5 12 21 2.5M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>
+        </div>
+        <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700}}>Join course</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>Enter a code from a mate</div></div>
+        <svg width="9" height="15" viewBox="0 0 9 15" fill="none" stroke={C.mutedL} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 1.5 7.5 7.5 1.5 13.5"/></svg>
+      </button>
+      {planned.length>0&&<>{cmSec("Planned")}
+        {planned.map(c=>{const n=daysTo(c.eventDate),d=new Date(String(c.eventDate).slice(0,10)+"T00:00:00");return(
+          <div key={c.id} className="tap" onClick={()=>onOpen(c)} style={{display:"flex",alignItems:"center",gap:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"11px 12px",marginBottom:8,boxShadow:"0 1px 4px rgba(0,0,0,0.05)",cursor:"pointer"}}>
+            <div style={{width:46,height:50,borderRadius:11,background:C.surface,flexShrink:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",lineHeight:1.1}}>
+              <span style={{fontSize:10,fontWeight:700,color:C.blue,letterSpacing:0.6}}>{CM_MON[d.getMonth()]}</span>
+              <span style={{fontSize:19,fontWeight:800,color:C.text}}>{d.getDate()}</span>
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:14.5,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:3}}>{c.days&&c.days.length>1?`Event · ${c.days.length} days`:CM_MODE[c.mode||"race"]} · {c.created_by===userId?"By you":"Joined"}</div>
+            </div>
+            <div style={{fontSize:10.5,fontWeight:700,borderRadius:999,padding:"3px 9px",whiteSpace:"nowrap",color:n<=3?C.blue:C.muted,background:n<=3?"#EFF6FF":C.surface}}>{n===0?"Today":n===1?"Tomorrow":n+" days"}</div>
+          </div>);})}
+      </>}
+      {courses.length>0&&cmSec("Your private courses")}
+    </div>
+  );
+}
+// ---------- Add to calendar (.ics file) ----------
+const icsEsc=s=>String(s||"").replace(/\\/g,"\\\\").replace(/;/g,"\;").replace(/,/g,"\\,").replace(/\r?\n/g,"\\n");
+const icsDay=s=>String(s).slice(0,10).replace(/-/g,"");
+const icsNext=s=>{const d=new Date(String(s).slice(0,10)+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10).replace(/-/g,"");};
+function addCourseToCalendar({name,dates,note,uid}){
+  const list=(dates||[]).filter(Boolean);
+  if(!list.length)return false;
+  const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+Z$/,"Z");
+  const ev=list.map((d,i)=>["BEGIN:VEVENT",`UID:${uid||"rivl"}-${icsDay(d)}@rivl.uk`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${icsDay(d)}`,`DTEND;VALUE=DATE:${icsNext(d)}`,`SUMMARY:${icsEsc(list.length>1?`${name} · Day ${i+1}`:name)} (Rivl)`,...(note?[`DESCRIPTION:${icsEsc(note)}`]:[]),"END:VEVENT"].join("\r\n"));
+  const text=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Rivl//Courses//EN","CALSCALE:GREGORIAN",...ev,"END:VCALENDAR"].join("\r\n")+"\r\n";
+  try{
+    const url=URL.createObjectURL(new Blob([text],{type:"text/calendar;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download=(String(name||"course").replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()||"course")+".ics";
+    document.body.appendChild(a);a.click();document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    return true;
+  }catch(e){return false;}
+}
+const CAL_ICON=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>;
+
+// ---------- Multi-day helpers ----------
+const dtOf=s=>new Date(String(s).slice(0,10)+"T00:00:00");
+const courseDates=c=>c&&Array.isArray(c.days)&&c.days.length?c.days.map(d=>d.date).filter(Boolean):(c&&c.eventDate?[c.eventDate]:[]);
+const dateSpan=ds=>{
+  if(!ds||!ds.length)return "";
+  const a=dtOf(ds[0]),z=dtOf(ds[ds.length-1]),full={weekday:"short",day:"numeric",month:"short"};
+  if(ds.length===1)return a.toLocaleDateString("en-GB",full);
+  const sameM=a.getMonth()===z.getMonth()&&a.getFullYear()===z.getFullYear();
+  return `${a.toLocaleDateString("en-GB",sameM?{weekday:"short",day:"numeric"}:full)} – ${z.toLocaleDateString("en-GB",full)}`;
+};
+
+function JoinCourseSheet({onClose,onJoined}){
+  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [cal,setCal]=useState(true);const [fdays,setFdays]=useState(null);
+  const inp=useRef(null);const cur=useRef("");
+  useEffect(()=>{const t=setTimeout(()=>inp.current&&inp.current.focus(),300);return()=>clearTimeout(t);},[]);
+  const change=v=>{
+    const c=v.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
+    cur.current=c;setCode(c);setFound(null);setFdays(null);setErr("");
+    if(c.length===6){
+      if(inp.current)inp.current.blur();
+      setBusy(true);
+      supabase.rpc('peek_course',{p_code:c}).then(({data,error})=>{
+        if(cur.current!==c)return;
+        setBusy(false);
+        if(error||!data){setErr("No course found with that code");return;}
+        setFound(data);
+        supabase.rpc('course_days',{p_code:c}).then(({data:dd})=>{if(cur.current===c&&Array.isArray(dd))setFdays(dd);});
+      });
+    }
+  };
+  const join=async()=>{
+    if(!found||busy)return;
+    setBusy(true);
+    const{data,error}=await supabase.rpc('join_course',{p_code:code});
+    setBusy(false);
+    if(error||!data){setErr("Couldn't join. Please try again");return;}
+    const jd=Array.isArray(fdays)&&fdays.length?fdays.map(d=>d.date).filter(Boolean):(found.event_date?[found.event_date]:[]);
+    if(cal&&jd.length)addCourseToCalendar({name:found.name,dates:jd,note:`Join code ${fmtCode(code)}`,uid:code});
+    onJoined(fdays?{...data,days:fdays}:data);
+  };
+  const n=found&&Array.isArray(found.stage_ids)?found.stage_ids.length:0;
+  return(
+    <>
+      <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:9000}} onClick={onClose}/>
+      <div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"22px 22px 0 0",zIndex:9001,paddingBottom:"calc(env(safe-area-inset-bottom,0px) + 16px)"}}>
+        <div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:38,height:5,borderRadius:3,background:"#DADAD6"}}/></div>
+        <div style={{display:"flex",alignItems:"center",padding:"8px 16px 12px",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{flex:1,fontSize:17,fontWeight:700,color:C.text}}>Join a course</div>
+          <button className="tap" onClick={onClose} style={{background:"none",border:"none",fontSize:24,color:C.muted,lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>
+        <div style={{padding:16}}>
+          <div style={{fontSize:12,color:C.muted,textAlign:"center",marginBottom:10}}>Enter the 6 character code a mate shared with you.</div>
+          <div style={{position:"relative",display:"flex",gap:8,justifyContent:"center",margin:"6px 0 16px"}}>
+            {[0,1,2,3,4,5].map(i=><div key={i} style={{display:"flex",alignItems:"center",gap:8}}>
+              {i===3&&<div style={{width:10,height:2,borderRadius:1,background:"#C4C4C4"}}/>}
+              <div style={{width:42,height:54,border:`1.5px solid ${i===code.length&&!found?C.blue:C.border}`,boxShadow:i===code.length&&!found?`0 0 0 3px ${C.blue}18`:"none",borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,fontWeight:800,color:C.text}}>{code[i]||""}</div>
+            </div>)}
+            <input ref={inp} value={code} onChange={e=>change(e.target.value)} autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} maxLength={8} style={{position:"absolute",inset:0,width:"100%",height:"100%",opacity:0,fontSize:16,border:"none",background:"none"}}/>
+          </div>
+          {err&&<div style={{fontSize:12.5,color:C.red,textAlign:"center",marginBottom:12,fontWeight:600}}>{err}</div>}
+          {busy&&!found&&!err&&<div style={{fontSize:12.5,color:C.muted,textAlign:"center",marginBottom:12}}>Checking code…</div>}
+          {found&&(
+            <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:"13px 14px",marginBottom:14}}>
+              <div style={{fontSize:16,fontWeight:700,color:C.text}}>{found.name}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:4}}>{Array.isArray(fdays)&&fdays.length>1?`Event · ${fdays.length} days`:CM_MODE[found.mode||"race"]} · {n} stage{n===1?"":"s"}{found.event_date?` · ${Array.isArray(fdays)&&fdays.length>1?dateSpan(fdays.map(d=>d.date)):new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:6}}>Created by <span style={{color:C.text,fontWeight:600}}>{found.creator||"a rider"}</span> · {found.members||0} joined</div>
+            </div>
+          )}
+          {found&&found.event_date&&(
+            <div className="tap" onClick={()=>setCal(v=>!v)} style={{display:"flex",alignItems:"center",gap:12,border:`1px solid ${C.border}`,borderRadius:14,padding:"12px 14px",marginBottom:14,cursor:"pointer"}}>
+              <div style={{width:24,height:24,borderRadius:7,flexShrink:0,background:cal?C.blue:"#fff",border:`1.5px solid ${cal?C.blue:"#C4C4C4"}`,display:"flex",alignItems:"center",justifyContent:"center"}}>{cal&&<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg>}</div>
+              <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Add to my calendar</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>{Array.isArray(fdays)&&fdays.length>1?dateSpan(fdays.map(d=>d.date)):new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}</div></div>
+            </div>
+          )}
+          <button className="tap" onClick={join} disabled={!found||busy} style={{width:"100%",background:found?"rgba(250,250,248,0.95)":C.surface,border:found?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:found?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"14px 16px",color:found?C.text:C.muted,fontSize:15,fontWeight:700}}>{busy&&found?"Joining…":"Join course"}</button>
+        </div>
+      </div>
+    </>
+  );
+}
+// ---------- After creating a private course: join code, copy and share ----------
+function CourseCreatedSheet({course,onClose}){
+  const [copied,setCopied]=useState(false);
+  const code=course.joinCode;
+  const copy=async()=>{try{await navigator.clipboard.writeText(code);}catch(e){}setCopied(true);setTimeout(()=>setCopied(false),1800);};
+  const share=async()=>{
+    const text=`Join my course "${course.name}" on Rivl. Open Courses, tap Private, then Join course and enter ${fmtCode(code)}`;
+    if(navigator.share){try{await navigator.share({title:course.name,text});return;}catch(e){if(e&&e.name==="AbortError")return;}}
+    copy();
+  };
+  const pill={flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:8,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"11px 8px",color:C.text,fontSize:13.5,fontWeight:700};
+  return(
+    <>
+      <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:9000}} onClick={onClose}/>
+      <div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"22px 22px 0 0",zIndex:9001,paddingBottom:"calc(env(safe-area-inset-bottom,0px) + 16px)"}}>
+        <div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:38,height:5,borderRadius:3,background:"#DADAD6"}}/></div>
+        <div style={{display:"flex",alignItems:"center",padding:"8px 16px 12px",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{flex:1,fontSize:17,fontWeight:700,color:C.text}}>Course created</div>
+          <button className="tap" onClick={onClose} style={{background:"none",border:"none",fontSize:24,color:C.muted,lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>
+        <div style={{padding:16}}>
+          <div style={{textAlign:"center",padding:"6px 0 4px"}}>
+            <div style={{width:54,height:54,borderRadius:"50%",background:"#F0FDF4",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 12px"}}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg></div>
+            <div style={{fontSize:19,fontWeight:700,color:C.text}}>{course.name}</div>
+            <div style={{fontSize:13,color:C.muted,marginTop:2}}>{courseDates(course).length>1?`Event · ${courseDates(course).length} days`:CM_MODE[course.mode||"race"]}{course.eventDate?` · ${dateSpan(courseDates(course))}`:""}</div>
+          </div>
+          <div style={{margin:"18px 0 12px",border:`1px solid ${C.border}`,borderRadius:16,padding:16,textAlign:"center",background:"#FAFAF8"}}>
+            <div style={{fontSize:11,fontWeight:700,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Join code</div>
+            <div style={{fontSize:36,fontWeight:800,letterSpacing:4,margin:"6px 0 2px",color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtCode(code)}</div>
+            <div style={{fontSize:12,color:C.muted}}>Send this to your mates</div>
+          </div>
+          <div style={{display:"flex",gap:8,marginBottom:10}}>
+            <button className="tap" onClick={copy} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>{copied?"Copied":"Copy code"}</button>
+            <button className="tap" onClick={share} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share</button>
+          </div>
+          {course.eventDate&&<button className="tap" onClick={()=>addCourseToCalendar({name:course.name,dates:courseDates(course),note:`Join code ${fmtCode(code)}`,uid:code})} style={{...pill,flex:"none",width:"100%",marginBottom:2}}>{CAL_ICON}Add to my calendar</button>}
+          <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"14px 0 16px"}}>They open Courses, switch to Private and tap Join course.</div>
+          <button className="tap" onClick={onClose} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"14px 16px",color:C.text,fontSize:15,fontWeight:700}}>Done</button>
+        </div>
+      </div>
+    </>
+  );
+}
 function CourseCard({course,stages,stats,onOpen,onStart}){
   const cs=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
   const csKey=cs.map(s=>s.id).join(',');
@@ -9990,6 +10235,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
   const url=cs.length?recapMapUrl(map,480,200):null;
   const dist=cs.reduce((a,s)=>a+stageLengthM(s),0);
   const modeInfo={practice:{Ic:Icon.Flag,label:"Practice",color:C.green},race:{Ic:Icon.Flag,label:"Race",color:C.blue},mashup:{Ic:Icon.Lightning,label:"Mashup",color:C.blue}}[course.mode||"race"];
+  if(course.days&&course.days.length>1)modeInfo.label="Event";
   const allDone=cs.length>0&&cs.every(s=>s.time);
   const fs=(course.feedStops||[]).length;
   const st=stats||{};
@@ -10003,14 +10249,15 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
       <div style={{padding:"13px 14px 14px"}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
           <div style={{flex:1,minWidth:0,fontSize:16,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          {course.privacy==="private"&&<div style={{fontSize:11,fontWeight:600,color:C.muted,background:C.surface,borderRadius:6,padding:"2px 7px",flexShrink:0}}>Private</div>}
           <div style={{fontSize:11,fontWeight:600,color:modeInfo.color,background:`${modeInfo.color}15`,borderRadius:6,padding:"2px 7px",display:"flex",alignItems:"center",gap:4,flexShrink:0}}><modeInfo.Ic size={11} color={modeInfo.color}/>{modeInfo.label}</div>
         </div>
-        <div style={{fontSize:12,color:C.muted,marginTop:4}}>{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
+        <div style={{fontSize:12,color:C.muted,marginTop:4}}>{course.days&&course.days.length>1?`${course.days.length} days · `:""}{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
         <div style={{display:"flex",gap:8,marginTop:12}}>
           {box("Your best",st.mine!=null?formatTime(st.mine):<span style={{fontSize:13,fontWeight:600,color:C.mutedL}}>Not raced yet</span>)}
-          {st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
+          {course.privacy==="private"&&course.joinCode?box("Join code",<span style={{letterSpacing:1.5}}>{fmtCode(course.joinCode)}</span>):st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
         </div>
-        <button className="tap" onClick={e=>{e.stopPropagation();onStart(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+        <button className="tap" onClick={e=>{e.stopPropagation();(course.days&&course.days.length>1?onOpen:onStart)(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
           <modeInfo.Ic size={16} color={C.blue}/>Start {modeInfo.label}
         </button>
       </div>
@@ -10018,6 +10265,280 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
   );
 }
 // Course page: opened by tapping a course card. Map, your best, record, then Stages / Leaderboard / Your races.
+// ---------- Multi-day events: event page, standings, Day complete ----------
+const evToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;};
+const evDate=s=>dtOf(s).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
+const evGap=ms=>(Math.abs(ms)/1000).toFixed(1)+"s";
+function evCalc(course,rows,who,uid){
+  const n=course.days.length,today=evToday();
+  const per={};
+  rows.forEach(r=>{const p=per[r.user_id]=per[r.user_id]||{};const k=r.day_no;if(!p[k]||r.total_time_ms<p[k].time)p[k]={time:r.total_time_ms,splits:Array.isArray(r.splits)?r.splits:[]};});
+  const person=id=>({id,name:id===uid?"You":((who[id]&&who[id].display_name)||"Rider"),avatar:(who[id]&&who[id].avatar_url)||null});
+  const dayBoards=course.days.map((_,i)=>Object.keys(per).filter(id=>per[id][i+1]).map(id=>({...person(id),time:per[id][i+1].time,splits:per[id][i+1].splits,days:per[id]})).sort((a,b)=>a.time-b.time));
+  const need=[];course.days.forEach((d,i)=>{if(d.date<=today)need.push(i+1);});
+  const fin=[],part=[];
+  Object.keys(per).forEach(id=>{
+    const rode=need.filter(k=>per[id][k]);
+    if(need.length&&rode.length===need.length)fin.push({...person(id),time:rode.reduce((a,k)=>a+per[id][k].time,0),days:per[id]});
+    else part.push({...person(id),days:per[id],rode:Object.keys(per[id]).map(Number).sort((a,b)=>a-b)});
+  });
+  fin.sort((a,b)=>a.time-b.time);
+  return{n,today,need,per,dayBoards,fin,part,riders:Object.keys(per).length};
+}
+function useEventData(course,user){
+  const [st,setSt]=useState(null);
+  useEffect(()=>{let off=false;(async()=>{
+    const{data}=await supabase.from('course_results').select('user_id,total_time_ms,splits,day_no').eq('course_id',course.id).not('day_no','is',null);
+    const rows=data||[];const ids=[...new Set(rows.map(r=>r.user_id))];
+    const who={};
+    if(ids.length){const{data:p}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);(p||[]).forEach(x=>{who[x.id]=x;});}
+    if(!off)setSt({rows,who});
+  })();return()=>{off=true;};},[course.id]);
+  return st;
+}
+const evChip=(t,k)=>{const c=k==="g"?{bg:"#F0FDF4",fg:C.green}:k==="b"?{bg:"#EFF6FF",fg:C.blue}:{bg:C.surface,fg:C.muted};return <span style={{display:"inline-block",fontSize:10.5,fontWeight:700,borderRadius:999,padding:"3px 9px",background:c.bg,color:c.fg,whiteSpace:"nowrap"}}>{t}</span>;};
+function EvRow({pos,r,sub,lead,dim}){
+  return(
+    <div style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:r.name==="You"?"#F3F7FF":"#fff",borderRadius:10,marginBottom:6,border:`1px solid ${r.name==="You"?`${C.blue}55`:C.border}`,opacity:dim?0.6:1}}>
+      <div style={{width:34,flexShrink:0}}>{pos?<PositionBadge pos={pos} size={30}/>:<div style={{textAlign:"center",color:C.mutedL,fontWeight:700}}>—</div>}</div>
+      <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:10}}>
+        <Avatar size={32} url={r.avatar}/>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:r.name==="You"?700:500,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+          {sub&&<div style={{fontSize:11,color:C.muted,marginTop:1,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{sub}</div>}
+        </div>
+      </div>
+      <div style={{textAlign:"right"}}>
+        <div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+        {lead!=null&&lead>0&&<div style={{display:"flex",alignItems:"center",justifyContent:"flex-end",gap:3,marginTop:2}}><svg width="7" height="7" viewBox="0 0 10 10"><path d="M1 1 L9 1 L5 9 Z" fill={C.muted}/></svg><span style={{fontSize:10,color:C.muted,fontWeight:700}}>+{evGap(lead)}</span></div>}
+      </div>
+    </div>
+  );
+}
+function EvPodium({list}){
+  const col=(r,pos)=>{if(!r)return null;const ring=pos===1?"#C9A227":"#AEB2B8",size=pos===1?60:48,h=pos===1?118:pos===2?84:64;return(
+    <div key={pos} style={{display:"flex",flexDirection:"column",alignItems:"center"}}>
+      <div style={{borderRadius:"50%",border:`3px solid ${ring}`,marginBottom:8,lineHeight:0}}><Avatar size={size} url={r.avatar}/></div>
+      <div style={{fontSize:14,fontWeight:r.name==="You"?700:500,color:C.text,maxWidth:100,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+      <div style={{fontSize:12,color:C.muted,margin:"2px 0 10px",fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+      <div style={{width:100,height:h,background:pos===1?"#FFFBEB":C.surface,border:`1px solid ${pos===1?"#F3E3B0":C.border}`,borderBottom:"none",borderRadius:"12px 12px 0 0",display:"flex",alignItems:"center",justifyContent:"center"}}><PositionBadge pos={pos} size={pos===1?40:32}/></div>
+    </div>
+  );};
+  return <div style={{display:"flex",justifyContent:"center",alignItems:"flex-end",gap:6,padding:"8px 2px 0",borderBottom:`1px solid ${C.border}`,marginBottom:12}}>{col(list[1],2)}{col(list[0],1)}{col(list[2],3)}</div>;
+}
+function EventPage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
+  const [tab,setTab]=useState("days");
+  const [sub,setSub]=useState("overall");
+  const [openD,setOpenD]=useState({});
+  const [run,setRun]=useState(null);
+  const data=useEventData(course,user);
+  const days=course.days;
+  const dst=days.map(d=>d.stageIds.map(id=>stages.find(s=>String(s.id)===String(id))).filter(Boolean));
+  const cs=dst.flat();
+  const ddist=dst.map(l=>l.reduce((a,s)=>a+stageLengthM(s),0));
+  const dist=ddist.reduce((a,b)=>a+b,0);
+  const isMine=course.created_by===user.id;
+  const today=evToday();
+  const R=data?evCalc(course,data.rows,data.who,user.id):null;
+  const my=(R&&R.per[user.id])||{};
+  const myDays=Object.keys(my).map(Number).sort((a,b)=>a-b);
+  const myTotal=myDays.length?myDays.reduce((a,k)=>a+my[k].time,0):null;
+  const mePos=R?R.fin.findIndex(r=>r.id===user.id):-1;
+  const lead=R&&R.fin[0];
+  const dstate=i=>my[i+1]?"done":days[i].date===today?"open":days[i].date>today?"soon":"closed";
+  const openIdx=days.findIndex((d,i)=>d.date===today&&!my[i+1]);
+  const doneTodayIdx=days.findIndex((d,i)=>d.date===today&&my[i+1]);
+  const nextIdx=days.findIndex(d=>d.date>today);
+  const startDay=i=>onStart({...course,name:`${course.name} · Day ${i+1}`,eventName:course.name,eventDays:days,stageIds:days[i].stageIds,days:null,mode:"race",day_no:i+1,feedStops:[],joinCode:null});
+  const cell=(v,l,first)=><div style={{padding:"12px 8px",textAlign:"center",borderLeft:first?"none":"1px solid #EFEFEC"}}><div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:1}}>{l}</div></div>;
+  const note=t=><div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"6px 0 12px",lineHeight:1.45}}>{t}</div>;
+  const btnStyle=on=>({width:"100%",background:on?"rgba(250,250,248,0.95)":C.surface,border:on?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:on?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"13px 16px",color:on?C.text:C.muted,fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8});
+  let foot,footSub="";
+  if(openIdx>=0){foot={t:`Start Day ${openIdx+1}`,on:true,fn:()=>startDay(openIdx)};footSub=`Day ${openIdx+1} is open until midnight tonight`;}
+  else if(doneTodayIdx>=0){foot={t:`Day ${doneTodayIdx+1} complete`,on:false};footSub=nextIdx>=0?`Day ${nextIdx+1} opens ${evDate(days[nextIdx].date)}`:"";}
+  else if(nextIdx>=0){foot={t:`Day ${nextIdx+1} opens ${evDate(days[nextIdx].date)}`,on:false};footSub=R?`${R.riders} rider${R.riders===1?"":"s"} so far`:"";}
+  else{foot={t:`Event complete${mePos>=0?` · P${mePos+1} overall`:""}`,on:false};}
+  const dayCard=(d,i)=>{
+    const s=dstate(i),done=s==="done",rank=done&&R?R.dayBoards[i].findIndex(x=>x.id===user.id)+1:0;
+    const right=done?<><div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(my[i+1].time)}</div>{rank>0&&<div style={{marginTop:3}}>{evChip(`P${rank} ${d.date===today?"today":"that day"}`,"g")}</div>}</>
+      :s==="open"?evChip("Open today","b"):s==="soon"?evChip("Opens "+evDate(d.date).split(" ")[0],"m"):evChip("Closed","m");
+    const dn=<div style={{width:44,height:44,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",lineHeight:1.1,fontSize:9.5,fontWeight:800,letterSpacing:0.4,background:done?"#F0FDF4":s==="open"?"#EFF6FF":C.surface,color:done?C.green:s==="open"?C.blue:C.muted,border:`1.5px solid ${done?"#BBF7D0":s==="open"?`${C.blue}55`:C.border}`}}>{done?<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg>:<span>DAY<br/><span style={{fontSize:15}}>{i+1}</span></span>}</div>;
+    const mySp=done?my[i+1].splits:[];
+    return(
+      <div key={i} style={{border:`1px solid ${C.border}`,borderRadius:14,marginBottom:10,overflow:"hidden",background:"#fff",boxShadow:"0 1px 4px rgba(0,0,0,0.05)"}}>
+        <div className="tap" onClick={()=>setOpenD(o=>({...o,[i]:!o[i]}))} style={{display:"flex",alignItems:"center",gap:12,padding:12,cursor:"pointer"}}>
+          {dn}
+          <div style={{flex:1,minWidth:0}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Day {i+1} · {evDate(d.date)}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{dst[i].length} stages · {formatDist(ddist[i])}</div></div>
+          <div style={{textAlign:"right",flexShrink:0}}>{right}</div>
+          <div style={{transform:openD[i]?"rotate(90deg)":"none",transition:"transform .15s",display:"flex"}}><Icon.ChevronRight size={16} color={C.mutedL}/></div>
+        </div>
+        {openD[i]&&<div style={{padding:"0 12px 12px",borderTop:`1px solid ${C.border}`}}>
+          {dst[i].map((st,j)=>{const sp=mySp.find(x=>String(x.stage_id)===String(st.id));return(
+            <div key={st.id}>
+              {j>0&&<div style={{fontSize:11.5,color:C.muted,padding:"7px 0 7px 38px"}}>Ride to Stage {j+1} · {formatDist(haversine(dst[i][j-1].finish,st.start))}</div>}
+              <div className="tap" onClick={()=>onOpenStage(st)} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 10px",marginTop:j===0?10:0,background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{j+1}</div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(st)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{st.name}</div></div>
+                  <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{formatDist(stageLengthM(st))}</div>
+                </div>
+                {sp&&<div style={{fontSize:14,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(sp.time_ms)}</div>}
+              </div>
+            </div>);})}
+        </div>}
+      </div>
+    );
+  };
+  const standings=()=>{
+    if(!R)return note("Loading…");
+    const isO=sub==="overall",k=isO?0:parseInt(sub.slice(1),10);
+    const list=isO?R.fin:R.dayBoards[k-1];
+    const opts=[{val:"overall",label:"Overall"},...days.map((_,i)=>({val:"d"+(i+1),label:"Day "+(i+1)}))];
+    const partLabel=(()=>{const sets=[...new Set(R.part.map(r=>r.rode.join(",")))];return sets.length===1&&R.part[0]&&R.part[0].rode.length===1?`Rode Day ${R.part[0].rode[0]} only`:"Rode some days only";})();
+    return(<>
+      <div style={{marginBottom:12}}><LbSeg full value={sub} onChange={setSub} options={opts}/></div>
+      {!list.length?note(isO?"No overall times yet":`Day ${k} results appear as riders finish it`):<>
+        <EvPodium list={list}/>
+        {list.map((r,i)=><EvRow key={r.id} pos={i+1} r={r} lead={i>0?r.time-list[0].time:null} sub={isO&&days.length>1?days.map((_,j)=>r.days[j+1]?`D${j+1} ${formatTime(r.days[j+1].time)}`:null).filter(Boolean).join("  ·  "):null}/>)}
+      </>}
+      {isO&&R.part.length>0&&<>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"16px 0 8px"}}>{partLabel}</div>
+        {R.part.map(r=><EvRow key={r.id} pos={null} dim r={{...r,time:r.days[r.rode[0]].time}} sub={r.rode.map(j=>`D${j} ${formatTime(r.days[j].time)}`).join("  ·  ")}/>)}
+      </>}
+      {isO&&note("Overall is every stage time added together. Riders only rank overall once they have ridden every day that has opened.")}
+    </>);
+  };
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:44,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top,0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onClose} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:17,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          <div style={{fontSize:12,color:C.muted}}>Event · {days.length} days · {cs.length} stages · {formatDist(dist)}</div>
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onEdit(course)} style={{background:"#F2F2F0",border:"none",borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:600,color:C.text,flexShrink:0}}>Edit</button>}
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        <div style={{margin:"14px 16px 0"}}><CourseStagesMap courseStages={cs} height={220}/></div>
+        <div style={{margin:"14px 16px 0",border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+          {cell(myTotal!=null?formatTime(myTotal):"—","Your total",true)}
+          {cell(mePos>=0?`P${mePos+1}`:"—",R?`of ${R.riders} rider${R.riders===1?"":"s"}`:"riders")}
+          {cell(`${myDays.length} of ${days.length}`,"Days ridden")}
+        </div>
+        {lead&&<div style={{margin:"10px 16px 0",display:"flex",alignItems:"center",gap:10,background:"#FFFBEB",border:"1px solid #F5E3A3",borderRadius:14,padding:"10px 12px"}}>
+          <GoldCrown size={18}/>
+          <div style={{flex:1,minWidth:0,fontSize:13,color:"#92400E"}}>Leading <b style={{fontWeight:800}}>{lead.name==="You"?"you":lead.name}</b> · <span style={{fontVariantNumeric:"tabular-nums"}}>{formatTime(lead.time)}</span></div>
+          {mePos>0&&<H2hPill d={R.fin[mePos].time-lead.time}/>}
+        </div>}
+        <div style={{position:"sticky",top:0,zIndex:4,background:"#fff",padding:"16px 14px 10px"}}>
+          <LbSeg full value={tab} onChange={setTab} options={[{val:"days",label:"Days"},{val:"lb",label:"Standings"},{val:"runs",label:"Your results"}]}/>
+        </div>
+        <div style={{padding:"0 14px 8px"}}>
+          {tab==="days"&&<>
+            {days.map(dayCard)}
+            {note("Ride each day on its date, stages in order, like a Race. Each day has its own result, and your overall time is every stage time added together.")}
+          </>}
+          {tab==="lb"&&standings()}
+          {tab==="runs"&&(!R?note("Loading…"):!myDays.length?note("You haven't ridden this event yet"):<>
+            {myDays.map(k=>{const rank=R.dayBoards[k-1].findIndex(x=>x.id===user.id)+1;return(
+              <div key={k} className="tap" onClick={()=>setRun({course_id:course.id,course_name:`${course.name} · Day ${k}`,total_time_ms:my[k].time,splits:my[k].splits,mode:"race",finished_at:null})} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,marginBottom:6,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                <div style={{width:38,height:38,borderRadius:"50%",background:"#F0FDF4",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg></div>
+                <div style={{flex:1,minWidth:0}}><div style={{fontSize:13.5,fontWeight:600,color:C.text}}>Day {k} · {evDate(days[k-1].date)}</div><div style={{fontSize:11.5,color:C.muted,marginTop:2}}>{dst[k-1].length} stages</div></div>
+                <div style={{textAlign:"right",flexShrink:0}}><div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(my[k].time)}</div>{rank>0&&<div style={{marginTop:3}}>{evChip(`P${rank} that day`,"g")}</div>}</div>
+                <Icon.ChevronRight size={16} color={C.mutedL}/>
+              </div>);})}
+            {note("Tap a day to see every stage split")}
+          </>)}
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onDelete(course.id)} style={{display:"block",margin:"14px auto 8px",background:"none",border:"none",color:C.red,fontSize:13,fontWeight:600}}>Delete event</button>}
+        <div style={{height:16}}/>
+      </div>
+      <div style={{padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 16px)",borderTop:`1px solid ${C.border}`,background:"#fff",flexShrink:0}}>
+        <button className="tap" disabled={!foot.on} onClick={foot.fn} style={btnStyle(foot.on)}>{foot.on&&<Icon.Flag size={16} color={C.blue}/>}{foot.t}</button>
+        {footSub&&<div style={{textAlign:"center",fontSize:11.5,color:C.muted,marginTop:8}}>{footSub}</div>}
+      </div>
+      {run&&<CourseRunScreen run={run} stages={stages} onClose={()=>setRun(null)}/>}
+    </div>
+  );
+}
+// After each day of an event: day time, positions, overall after this day, what's next.
+function EventDayComplete({course,courseStages,splits,user,onDone}){
+  const dn=course.day_no,days=course.eventDays||[];
+  const myTotal=splits.reduce((a,s)=>a+s.time,0);
+  const [d,setD]=useState(null);
+  const [copied,setCopied]=useState(false);
+  useEffect(()=>{let off=false;(async()=>{
+    const{data}=await supabase.from('course_results').select('user_id,total_time_ms,splits,day_no').eq('course_id',course.id).not('day_no','is',null);
+    const rows=[...(data||[])];
+    if(!rows.some(r=>r.user_id===user.id&&r.day_no===dn&&r.total_time_ms===myTotal))rows.push({user_id:user.id,total_time_ms:myTotal,day_no:dn,splits:splits.map(s=>({stage_id:s.stageId,time_ms:s.time}))}); // this run, even if it hasn't uploaded yet
+    const ids=[...new Set(rows.map(r=>r.user_id))];const who={};
+    if(ids.length){const{data:p}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);(p||[]).forEach(x=>{who[x.id]=x;});}
+    if(!off)setD({rows,who});
+  })();return()=>{off=true;};},[]);
+  const R=d&&days.length?evCalc({days},d.rows,d.who,user.id):null;
+  const board=R?R.dayBoards[dn-1]:[];
+  const dayPos=R?board.findIndex(x=>x.id===user.id)+1:0;
+  const ovPos=R?R.fin.findIndex(x=>x.id===user.id)+1:0;
+  const lead=R&&R.fin[0];
+  const dist=courseStages.reduce((a,s)=>a+stageLengthM(s),0);
+  const next=days[dn]; // the following day, if there is one
+  const stagePos=st=>{const t=board.map(b=>{const x=b.splits.find(y=>String(y.stage_id)===String(st.id));return x?{id:b.id,t:x.time_ms}:null;}).filter(Boolean).sort((a,b)=>a.t-b.t);return t.findIndex(x=>x.id===user.id)+1;};
+  const cell=(v,l,first)=><div style={{padding:"12px 8px",textAlign:"center",borderLeft:first?"none":"1px solid #EFEFEC"}}><div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:1}}>{l}</div></div>;
+  const lab=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"18px 0 10px"}}>{t}</div>;
+  const share=async()=>{
+    const text=`Day ${dn} of ${course.eventName||"my event"} on Rivl: ${formatTime(myTotal)}${dayPos?` · P${dayPos} today`:""}${ovPos?` · P${ovPos} overall`:""}`;
+    if(navigator.share){try{await navigator.share({title:course.eventName||"Rivl",text});return;}catch(e){if(e&&e.name==="AbortError")return;}}
+    try{await navigator.clipboard.writeText(text);}catch(e){}setCopied(true);setTimeout(()=>setCopied(false),1800);
+  };
+  const top=R?R.fin.slice(0,4):[];const meIn=top.some(x=>x.name==="You");
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:100,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top,0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onDone} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:17,fontWeight:700,color:C.text}}>Day {dn} complete</div>
+          <div style={{fontSize:12,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.eventName}{days[dn-1]?` · ${evDate(days[dn-1].date)}`:""}</div>
+        </div>
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        <div style={{textAlign:"center",padding:"22px 16px 16px"}}>
+          <div style={{fontSize:12,fontWeight:700,color:C.green,letterSpacing:0.4}}>✓ Day {dn} time</div>
+          <div style={{fontSize:44,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums",margin:"4px 0 10px"}}>{formatTime(myTotal)}</div>
+          <div style={{display:"flex",gap:6,justifyContent:"center"}}>{dayPos>0&&evChip(`P${dayPos} today`,"g")}{ovPos>0&&evChip(`P${ovPos} overall`,"b")}</div>
+        </div>
+        <div style={{margin:"0 16px",border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+          {cell(ovPos>0?`P${ovPos}`:"—","Overall",true)}
+          {cell(!lead||!ovPos?"—":ovPos===1?"Leading":"+"+evGap(R.fin[ovPos-1].time-lead.time),ovPos===1?"Overall":"Behind leader")}
+          {cell(formatDist(dist),"Distance")}
+        </div>
+        <div style={{padding:"0 14px"}}>
+          {lab("Your stages")}
+          {courseStages.map((st,i)=>{const sp=splits[i];const p=R?stagePos(st):0;return(
+            <div key={st.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,marginBottom:6}}>
+              <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
+              <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(st)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{st.name}</div></div>
+              <div style={{textAlign:"right"}}><div style={{fontSize:14.5,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{sp?formatTime(sp.time):"—"}</div>{p>0&&<div style={{marginTop:2}}>{evChip(`P${p}`,"m")}</div>}</div>
+            </div>);})}
+          {lab(`Overall after Day ${dn}`)}
+          {!R?<div style={{fontSize:12,color:C.muted,textAlign:"center"}}>Loading…</div>:<>
+            {top.map((r,i)=><EvRow key={r.id} pos={i+1} r={r} lead={i>0?r.time-top[0].time:null}/>)}
+            {!meIn&&ovPos>0&&<EvRow pos={ovPos} r={R.fin[ovPos-1]} lead={R.fin[ovPos-1].time-top[0].time}/>}
+            <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"6px 0 4px"}}>Day times and overall update as more riders finish</div>
+          </>}
+          {next&&<div style={{display:"flex",alignItems:"center",gap:12,margin:"16px 0 0",padding:12,borderRadius:14,background:"#EFF6FF",border:`1px solid ${C.blue}33`}}>
+            <div style={{width:44,height:44,borderRadius:"50%",background:"#fff",border:`1.5px solid ${C.blue}55`,color:C.blue,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",lineHeight:1.1,fontSize:9.5,fontWeight:800,flexShrink:0}}><span>DAY<br/><span style={{fontSize:15}}>{dn+1}</span></span></div>
+            <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Day {dn+1} · {evDate(next.date)}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{(next.stageIds||[]).length} stages · opens at midnight</div></div>
+          </div>}
+          <div style={{height:20}}/>
+        </div>
+      </div>
+      <div style={{padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 16px)",borderTop:`1px solid ${C.border}`,background:"#fff",flexShrink:0}}>
+        <button className="tap" onClick={share} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"13px 16px",color:C.text,fontSize:15,fontWeight:700}}>{copied?"Copied":`Share Day ${dn}`}</button>
+      </div>
+    </div>
+  );
+}
+
 function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
   const [tab,setTab]=useState("stages");
   const [d,setD]=useState(null);
@@ -10845,11 +11366,14 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"filters-1",
-  title:"Ghost racing and map filters",
-  sub:"Race the record live, filter the map, plus the race day update.",
+  id:"events-1",
+  title:"Private courses and multi-day events",
+  sub:"Plan rides with your mates: join codes, calendar invites and multi-day events.",
   items:[
-    {k:"map",t:"Map filters",s:"Filter the map by difficulty, length, ridden or not, and live conditions"},
+    {k:"cal",t:"Private courses",s:"Make a course just for your mates and share a join code. Planned courses show with days to go"},
+    {k:"flag",t:"Multi-day events",s:"Several days, different stages each day, with day results and an overall total"},
+    {k:"cal",t:"Add to calendar",s:"Put a course or every day of an event in your calendar when you create or join it"},
+    {k:"map",t:"Map and stage filters",s:"Filter the map and your stage list by difficulty, length, ridden or not, and live conditions"},
     {k:"flag",t:"Double levels",s:"Double blue, double red and double black stages"},
     {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
     {k:"target",t:"Goal times",s:"Set a time to chase on any stage and see where it would put you"},
@@ -10958,11 +11482,12 @@ export default function App(){
   const [stagesReady,setStagesReady]=useState(false); // the feed waits for your stages so cards don't flash the old style first
   useEffect(()=>{if(stages!==SAMPLE_STAGES)setStagesReady(true);},[stages]);
   useEffect(()=>{const t=setTimeout(()=>setStagesReady(true),4000);return()=>clearTimeout(t);},[]);
-  const [courses,setCourses]=useState([]);   const [sheet,setSheet]=useState(null);
+  const [courses,setCourses]=useState([]);const pubCourses=useMemo(()=>courses.filter(c=>c.privacy!=="private"&&c.privacy!=="group"),[courses]);const privCourses=useMemo(()=>courses.filter(c=>c.privacy==="private"||c.privacy==="group"),[courses]);   const [sheet,setSheet]=useState(null);
   const [editingCourse,setEditingCourse]=useState(null);
   const [showCourseBuilder,setShowCourseBuilder]=useState(false);
   const [stagesFilter,setStagesFilter]=useState("all");
   const [coursesFilter,setCoursesFilter]=useState("stages");
+  const [courseVis,setCourseVis]=useState("public");const [showJoin,setShowJoin]=useState(false);const [createdCourse,setCreatedCourse]=useState(null);
   const [openCourseId,setOpenCourseId]=useState(null);
   const [coursePageId,setCoursePageId]=useState(null);
   const [courseStats,setCourseStats]=useState({});
@@ -11163,7 +11688,7 @@ useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.e
   },[stageIdsKey,user,refreshTick]);
 
   
-    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],times:{},bestPerStage:{}})));});},[user,refreshTick]);
+    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],joinCode:c.join_code||null,eventDate:c.event_date||null,days:Array.isArray(c.days)?c.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}})));});},[user,refreshTick]);
   const [courseResults,setCourseResults]=useState([]);    const [courseCRCount,setCourseCRCount]=useState(0);
   const [courseCRList,setCourseCRList]=useState([]);
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
@@ -11407,7 +11932,7 @@ const weekStats=weekStatsByType.all;
   const onMouseUp=()=>{mouseRef.current=null;};
   const onWheel=e=>{e.preventDefault();setZoom(z=>Math.max(8,Math.min(18,z-e.deltaY*0.003)));};    const [proximityFilter,setProximityFilter]=useState("nearby");
   const diffKeys=Object.keys(diffFilter);
-  const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
+  const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).filter(s=>mfMatch(s,mf,mfCond.conds,settings.units)).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
 const mapShown=stages.filter(s=>(diffKeys.length===0||diffFilter[s.difficulty||'blue'])&&mfMatch(s,mf,mfCond.conds,settings.units));
   const mapVisIds=mfActiveCount({},mf)>0?mapShown.map(s=>String(s.id)):null;
   const popularStages=[...filteredStages].sort((a,b)=>(stageRides[b.id]||0)-(stageRides[a.id]||0)).filter(s=>(stageRides[s.id]||0)>0).slice(0,4);
@@ -11470,7 +11995,7 @@ if(showBikeSetup)return(
       <style>{STYLES}</style>
       <div style={{height:44,background:"#fff"}}/>
       <div style={{height:"calc(var(--app-h) - 44px)"}}>
-        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[]}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[]}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[]}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setTab("stages");}}}/>
+        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{data:ud,error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[],event_date:c.eventDate||null,days:c.days?c.days.map(d=>({date:d.date,stage_ids:d.stageIds})):null}).eq('id',c.id).select('join_code').single();if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[],eventDate:c.eventDate||null,days:c.days||null,joinCode:ud&&ud.join_code?ud.join_code:null}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[],event_date:c.eventDate||null,days:c.days?c.days.map(d=>({date:d.date,stage_ids:d.stageIds})):null}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(data.join_code)setCreatedCourse({id:data.id,name:c.name,mode:c.mode,eventDate:c.eventDate||null,days:c.days||null,joinCode:data.join_code});if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
       </div>
     </div>
   );
@@ -11657,11 +12182,12 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {tab==="stages"&&(
         <div style={{height:"calc(var(--app-h) - env(safe-area-inset-top, 0px))",overflowY:"auto",paddingBottom:100}}>
                     <div style={{padding:"12px 16px 0",position:"sticky",top:0,background:"#fff",zIndex:5,paddingBottom:8,display:"flex",flexWrap:"wrap",alignItems:"center",columnGap:10}}>
-            <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,width:"100%",marginBottom:10}}>
+            <div style={coursesFilter==="courses"?{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,flex:1,minWidth:0,marginBottom:10}:{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,width:"100%",marginBottom:10}}>
               {[{val:"stages",label:"Stages"},{val:"courses",label:"Courses"}].map(t=>(
                 <button key={t.val} className="tap" onClick={()=>setCoursesFilter(t.val)} style={{flex:1,borderRadius:9,background:coursesFilter===t.val?"#fff":"none",border:"none",color:coursesFilter===t.val?C.text:"#7A7A78",fontSize:14,fontWeight:coursesFilter===t.val?600:500,boxShadow:coursesFilter===t.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{t.label}</button>
               ))}
             </div>
+{coursesFilter==="courses"&&<div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,flex:1,minWidth:0,marginBottom:10}}>{[{val:"public",label:"Public"},{val:"private",label:"Private"}].map(t=>(<button key={t.val} className="tap" onClick={()=>setCourseVis(t.val)} style={{flex:1,borderRadius:9,background:courseVis===t.val?"#fff":"none",border:"none",color:courseVis===t.val?C.text:"#7A7A78",fontSize:14,fontWeight:courseVis===t.val?600:500,boxShadow:courseVis===t.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{t.label}</button>))}</div>}
             {coursesFilter==="stages"&&<div style={{display:"flex",flex:1,minWidth:0,background:"#F0F0EE",borderRadius:11,padding:2,height:36}}>
               {[{val:"nearby",label:"Nearby",sub:"20mi",Ic:MapPinIcon},{val:"explore",label:"Explore",sub:"All",Ic:Icon.Globe}].map(p=>{
                 const on=proximityFilter===p.val;
@@ -11674,7 +12200,8 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                 );
               })}
             </div>}
-            {coursesFilter==="stages"&&<div style={{flexShrink:0,paddingLeft:10,borderLeft:"1px solid #E4E4E1",height:36,display:"flex",alignItems:"center"}}><DifficultyChips value={diffFilter} onChange={setDiffFilter} dots/></div>}
+{coursesFilter==="stages"&&<div style={{flexShrink:0,paddingLeft:10,borderLeft:"1px solid #E4E4E1",height:36,display:"flex",alignItems:"center"}}><MapFilters inline diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} count={filteredStages.length} units={settings.units} cst={mfCond.st}/></div>}
+{coursesFilter==="stages"&&<MfChips diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} units={settings.units}/>}
           </div>
                 {coursesFilter==="stages"&&popularStages.length>0&&(
             <div style={{padding:"22px 0 0"}}>
@@ -11699,7 +12226,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
               <button className="tap" onClick={()=>setSortMode(m=>m==='popular'?'closest':'popular')} style={{background:"none",border:"none",padding:0,fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:3,height:30}}>{sortMode==='popular'?'Popular':'Closest'}<Icon.ChevronDown size={14} color={C.muted}/></button>
             </div>
           )}
-          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
+          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{mfActiveCount(diffFilter,mf)>0?"No stages match your filters":proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{mfActiveCount(diffFilter,mf)===0&&proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}{mfActiveCount(diffFilter,mf)>0&&<button className="tap" onClick={()=>{setDiffFilter({});setMf(MF_DEFAULT);}} style={{marginTop:14,background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"10px 18px",fontSize:14,fontWeight:700}}>Reset filters</button>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
 
 
           {coursesFilter==="courses"&&(
@@ -11708,14 +12235,14 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                 <div style={{fontSize:22,fontWeight:800,color:C.text}}>Courses</div>
                   <button className="tap newPill" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"9px 14px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={17} color={C.blue}/>New</button>
               </div>
-              {courses.length===0?(
+              {courseVis==="private"&&<CoursesPrivateTop courses={privCourses} userId={user.id} onJoin={()=>setShowJoin(true)} onOpen={c=>setCoursePageId(c.id)}/>}{(courseVis==="private"?privCourses:pubCourses).length===0?(
                 <div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}>
                                     <div style={{width:64,height:64,borderRadius:"50%",background:`${C.blue}15`,display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 16px"}}><Icon.Flag size={28} color={C.blue}/></div>
                   <div style={{fontSize:16,fontWeight:600,color:C.text,marginBottom:6}}>No courses yet</div>
                   <div style={{fontSize:13,color:C.muted,marginBottom:20,lineHeight:1.5}}>Choose Race or Mashup mode when building</div>
                   <button className="tap" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:"12px 24px",color:C.blue,fontSize:14,fontWeight:600}}>Build Your First Course</button>
                 </div>
-                ):courses.map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
+                ):(courseVis==="private"?privCourses:pubCourses).map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
             </div>
           )}
         </div>
@@ -11730,7 +12257,9 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
-      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
+      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;const PageC=pc.days&&pc.days.length>1?EventPage:CoursePage;return <PageC course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
+      {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,days:Array.isArray(r.days)?r.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
+      {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
