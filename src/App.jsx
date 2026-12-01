@@ -7613,7 +7613,7 @@ function CourseFeedCard({item,course,stages,onOpen}){
     </div>
   );
 }
-function CourseStagesMap({courseStages}){
+function CourseStagesMap({courseStages,height=170}){
   const mapContainer=useRef(null);
   const map=useRef(null);
   const layerIdsRef=useRef([]);
@@ -7665,7 +7665,7 @@ function CourseStagesMap({courseStages}){
   useEffect(()=>{if(map.current&&map.current.isStyleLoaded())drawStages();},[stageIdsKey]);
 
   return(
-    <div style={{position:"relative",width:"100%",height:170,borderRadius:12,overflow:"hidden",border:`1px solid ${C.border}`}}>
+    <div style={{position:"relative",width:"100%",height,borderRadius:12,overflow:"hidden",border:`1px solid ${C.border}`}}>
       <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
       <div ref={mapContainer} style={{width:"100%",height:"100%"}}/>
     </div>
@@ -9139,7 +9139,186 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 }
 
 // ── Course Card ───────────────────────────────────────────────────────────────
-function CourseCard({course,stages,userId,onStart,onDelete,onEdit,startOpen}){
+function CourseCard({course,stages,stats,onOpen,onStart}){
+  const cs=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
+  const csKey=cs.map(s=>s.id).join(',');
+  const map=useMemo(()=>recapMapPaths(cs.map((s,i)=>({n:i+1,line:s.line_coords&&s.line_coords.length>1?s.line_coords:[s.start,s.finish]}))),[course.id,csKey]);
+  const recap={map,stages:cs.map(s=>({diff:s.difficulty}))};
+  const url=cs.length?recapMapUrl(map,480,200):null;
+  const dist=cs.reduce((a,s)=>a+stageLengthM(s),0);
+  const modeInfo={practice:{Ic:Icon.Flag,label:"Practice",color:C.green},race:{Ic:Icon.Flag,label:"Race",color:C.blue},mashup:{Ic:Icon.Lightning,label:"Mashup",color:C.blue}}[course.mode||"race"];
+  const allDone=cs.length>0&&cs.every(s=>s.time);
+  const fs=(course.feedStops||[]).length;
+  const st=stats||{};
+  const box=(label,val)=><div style={{flex:1,minWidth:0,background:"#F7F7F5",border:"1px solid #EFEFEC",borderRadius:10,padding:"8px 10px"}}><div style={{fontSize:10.5,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5}}>{label}</div><div style={{fontSize:15,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums",marginTop:2}}>{val}</div></div>;
+  return(
+    <div className="tap" onClick={()=>onOpen&&onOpen(course)} style={{background:"white",border:`1px solid ${C.border}`,borderRadius:16,overflow:"hidden",marginBottom:12,boxShadow:"0 1px 4px rgba(0,0,0,0.06)",cursor:"pointer"}}>
+      {cs.length>0&&<div style={{position:"relative",aspectRatio:"12 / 5",background:C.mapPark,borderBottom:`1px solid ${C.border}`}}>
+        {url&&<img src={url} alt="" style={{width:"100%",height:"100%",display:"block",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>}
+        <RecapMapOverlay recap={recap} w={480} h={200} pinColor={allDone?"#15803D":null}/>
+      </div>}
+      <div style={{padding:"13px 14px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <div style={{flex:1,minWidth:0,fontSize:16,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          <div style={{fontSize:11,fontWeight:600,color:modeInfo.color,background:`${modeInfo.color}15`,borderRadius:6,padding:"2px 7px",display:"flex",alignItems:"center",gap:4,flexShrink:0}}><modeInfo.Ic size={11} color={modeInfo.color}/>{modeInfo.label}</div>
+        </div>
+        <div style={{fontSize:12,color:C.muted,marginTop:4}}>{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
+        <div style={{display:"flex",gap:8,marginTop:12}}>
+          {box("Your best",st.mine!=null?formatTime(st.mine):<span style={{fontSize:13,fontWeight:600,color:C.mutedL}}>Not raced yet</span>)}
+          {st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
+        </div>
+        <button className="tap" onClick={e=>{e.stopPropagation();onStart(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+          <modeInfo.Ic size={16} color={C.blue}/>Start {modeInfo.label}
+        </button>
+      </div>
+    </div>
+  );
+}
+// Course page: opened by tapping a course card. Map, your best, record, then Stages / Leaderboard / Your races.
+function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
+  const [tab,setTab]=useState("stages");
+  const [d,setD]=useState(null);
+  const [run,setRun]=useState(null);
+  const cs=course.stageIds.map(id=>stages.find(s=>String(s.id)===String(id))).filter(Boolean);
+  const dist=cs.reduce((a,s)=>a+stageLengthM(s),0);
+  const modeInfo={practice:{Ic:Icon.Flag,label:"Practice"},race:{Ic:Icon.Flag,label:"Race"},mashup:{Ic:Icon.Lightning,label:"Mashup"}}[course.mode||"race"];
+  const isMine=course.created_by===user.id;
+  useEffect(()=>{
+    let off=false;
+    (async()=>{
+      const [r1,r2]=await Promise.all([
+        supabase.from('course_results').select('id,user_id,total_time_ms,splits,mode,completed_at').eq('course_id',course.id),
+        cs.length?supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',cs.map(s=>s.id)):Promise.resolve({data:[]})
+      ]);
+      const rs=r1.data||[],ts=r2.data||[];
+      const best={};rs.forEach(r=>{if(best[r.user_id]==null||r.total_time_ms<best[r.user_id])best[r.user_id]=r.total_time_ms;});
+      const srec={};ts.forEach(t=>{const k=String(t.stage_id);if(!srec[k]||t.time_ms<srec[k].time)srec[k]={time:t.time_ms,uid:t.user_id};});
+      const ids=[...new Set([...Object.keys(best),...Object.values(srec).map(x=>x.uid)])];
+      let profs=[];
+      if(ids.length){const{data}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);profs=data||[];}
+      const who={};profs.forEach(p=>{who[p.id]=p;});
+      const nm=id=>id===user.id?"You":((who[id]&&who[id].display_name)||"Rider");
+      const board=Object.keys(best).map(id=>({id,name:nm(id),avatar:who[id]?.avatar_url||null,time:best[id]})).sort((a,b)=>a.time-b.time);
+      const my=rs.filter(r=>r.user_id===user.id).sort((a,b)=>new Date(a.completed_at)-new Date(b.completed_at));
+      let prev=null;
+      const runs=my.map(r=>{const o={...r,pb:prev!=null&&r.total_time_ms<prev?r.total_time_ms-prev:null};if(prev==null||r.total_time_ms<prev)prev=r.total_time_ms;return o;}).reverse();
+      if(!off)setD({board,srec,runs});
+    })();
+    return()=>{off=true;};
+  },[course.id]);
+  const me=d?d.board.findIndex(r=>r.id===user.id):-1;
+  const n=d?d.board.length:0;
+  const myBest=me>=0?d.board[me].time:null;
+  const rec=d&&d.board[0];
+  const cell=(v,l,first)=><div style={{padding:"12px 8px",textAlign:"center",borderLeft:first?"none":"1px solid #EFEFEC"}}><div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:1}}>{l}</div></div>;
+  const crownChip=<span style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:10.5,fontWeight:700,color:"#92400E",background:"#FFFBEB",border:"1px solid #F5E3A3",borderRadius:999,padding:"2px 7px",marginTop:3}}><GoldCrown size={11}/>Record</span>;
+  const row=(key,left,body,right,isMe)=>(
+    <div key={key} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:isMe?C.orangeL:"white",borderRadius:10,marginBottom:6,border:`1px solid ${isMe?C.orange:C.border}`}}>
+      <div style={{width:34,flexShrink:0}}>{left}</div>
+      <div style={{flex:1,minWidth:0}}>{body}</div>
+      <div style={{textAlign:"right"}}>{right}</div>
+    </div>
+  );
+  const podCol=(r,pos)=>{if(!r)return null;const ring=pos===1?"#C9A227":"#AEB2B8",size=pos===1?60:48,h=pos===1?118:pos===2?84:64;return(
+    <div key={pos} style={{display:"flex",flexDirection:"column",alignItems:"center"}}>
+      <div style={{borderRadius:"50%",border:`3px solid ${ring}`,marginBottom:8,lineHeight:0}}><Avatar size={size} url={r.avatar}/></div>
+      <div style={{fontSize:14,fontWeight:r.id===user.id?700:500,color:C.text,maxWidth:100,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+      <div style={{fontSize:12,color:C.muted,margin:"2px 0 10px",fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+      <div style={{width:100,height:h,background:pos===1?"#FFFBEB":C.surface,border:`1px solid ${pos===1?"#F3E3B0":C.border}`,borderBottom:"none",borderRadius:"12px 12px 0 0",display:"flex",alignItems:"center",justifyContent:"center"}}><PositionBadge pos={pos} size={pos===1?40:32}/></div>
+    </div>
+  );};
+  const note=t=><div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"6px 0 12px"}}>{t}</div>;
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:44,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top,0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onClose} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:17,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          <div style={{fontSize:12,color:C.muted}}>{modeInfo.label} · {cs.length} stages · {formatDist(dist)}</div>
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onEdit(course)} style={{background:"#F2F2F0",border:"none",borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:600,color:C.text,display:"inline-flex",alignItems:"center",gap:5,flexShrink:0}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.text} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Edit</button>}
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        <div style={{margin:"14px 16px 0"}}><CourseStagesMap courseStages={cs} height={220}/></div>
+        <div style={{margin:"14px 16px 0",border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+          {cell(myBest!=null?formatTime(myBest):"—","Your best",true)}
+          {cell(me>=0?`P${me+1}`:"—",me>=0?`of ${n} rider${n===1?"":"s"}`:`${n} rider${n===1?"":"s"}`)}
+          {cell(d?d.runs.length:"—","Your races")}
+        </div>
+        {rec&&<div style={{margin:"10px 16px 0",display:"flex",alignItems:"center",gap:10,background:"#FFFBEB",border:"1px solid #F5E3A3",borderRadius:14,padding:"10px 12px"}}>
+          <GoldCrown size={18}/>
+          <div style={{flex:1,minWidth:0,fontSize:13,color:"#92400E"}}>Course record <b style={{fontWeight:800,fontVariantNumeric:"tabular-nums"}}>{formatTime(rec.time)}</b> · {rec.id===user.id?"that's you":rec.name}</div>
+          {myBest!=null&&rec.id!==user.id&&<H2hPill d={myBest-rec.time}/>}
+        </div>}
+        <div style={{position:"sticky",top:0,zIndex:4,background:"#fff",padding:"16px 14px 10px"}}>
+          <LbSeg full value={tab} onChange={setTab} options={[{val:"stages",label:"Stages"},{val:"lb",label:"Leaderboard"},{val:"runs",label:"Your races"}]}/>
+        </div>
+        <div style={{padding:"0 14px 8px"}}>
+          {tab==="stages"&&<>
+            {cs.map((s,i)=>{const r=d&&d.srec[String(s.id)];const stops=i>0?(course.feedStops||[]).filter(f=>feedStopLeg(f,cs)===i):[];return(
+              <div key={s.id}>
+                {i>0&&<div style={{display:"flex",gap:12,padding:"0 12px"}}>
+                  <div style={{width:24,display:"flex",justifyContent:"center",flexShrink:0}}><div style={{borderLeft:"2px dashed #C4C4C4",minHeight:"100%"}}/></div>
+                  <div style={{flex:1,minWidth:0,padding:"8px 0",fontSize:11.5,color:C.muted,display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                    <span>Ride to Stage {i+1} · {formatDist(haversine(cs[i-1].finish,s.start))}</span>
+                    {stops.map((f,j)=><span key={j} style={{display:"inline-flex",alignItems:"center",gap:5,background:"#FFF8E7",border:"1px solid #FDE7B0",color:"#9A6B00",borderRadius:8,padding:"3px 8px",fontSize:11,fontWeight:600}}><GEL_ICON size={12} color="#9A6B00"/>Feed stop · {f.name}</span>)}
+                  </div>
+                </div>}
+                <div className="tap" onClick={()=>onOpenStage(s)} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                  <div style={{width:24,height:24,borderRadius:"50%",background:s.time?C.green:C.mutedL,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(s)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.name}</div></div>
+                    <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{formatDist(stageLengthM(s))}{r&&!s.cr?` · Record ${formatTime(r.time)}`:""}</div>
+                  </div>
+                  <div style={{textAlign:"right",flexShrink:0}}>
+                    {s.time?<div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(s.time)}</div>:<div style={{fontSize:13,color:C.mutedL}}>—</div>}
+                    {s.cr?crownChip:s.time?<div style={{fontSize:10.5,fontWeight:600,color:C.mutedL,marginTop:2}}>Your best</div>:null}
+                  </div>
+                  <Icon.ChevronRight size={16} color={C.mutedL}/>
+                </div>
+              </div>);})}
+            {note(cs.length>1?"Tap a stage to open it · ride distances are straight-line":"Tap a stage to open it")}
+          </>}
+          {tab==="lb"&&(!d?note("Loading…"):!n?note("No one has raced this course yet"):<>
+            <div style={{display:"flex",justifyContent:"center",alignItems:"flex-end",gap:6,padding:"8px 2px 0",borderBottom:`1px solid ${C.border}`,marginBottom:12}}>
+              {podCol(d.board[1],2)}{podCol(d.board[0],1)}{podCol(d.board[2],3)}
+            </div>
+            {d.board.map((r,i)=>row(r.id,<PositionBadge pos={i+1} size={30}/>,
+              <div style={{display:"flex",alignItems:"center",gap:10}}><Avatar size={32} url={r.avatar}/><div style={{fontSize:13,fontWeight:r.id===user.id?700:500,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div></div>,
+              <><div style={{fontSize:15,fontWeight:700,color:r.id===user.id?C.orange:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>{i>0&&<div style={{display:"flex",alignItems:"center",justifyContent:"flex-end",gap:3,marginTop:2}}><svg width="7" height="7" viewBox="0 0 10 10"><path d="M1 1 L9 1 L5 9 Z" fill={C.muted}/></svg><span style={{fontSize:10,color:C.muted,fontWeight:700}}>+{((r.time-d.board[0].time)/1000).toFixed(2)}</span></div>}</>,
+              r.id===user.id))}
+            {note("Best full race from each rider on this course")}
+          </>)}
+          {tab==="runs"&&(!d?note("Loading…"):!d.runs.length?note("You haven't raced this course yet"):<>
+            {d.runs.map(r=>{const isRec=rec&&rec.id===user.id&&r.total_time_ms===rec.time;const ns=Array.isArray(r.splits)?r.splits.length:cs.length;return(
+              <div key={r.id} className="tap" onClick={()=>setRun({course_id:course.id,course_name:course.name,total_time_ms:r.total_time_ms,splits:r.splits||null,record:isRec,mode:r.mode,finished_at:r.completed_at,pb_delta_ms:r.pb})} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,marginBottom:6,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                <div style={{width:38,height:38,borderRadius:10,background:C.surface,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><modeInfo.Ic size={16} color={isRec||r.pb!=null?C.blue:C.mutedL}/></div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:13.5,fontWeight:600,color:C.text}}>{r.completed_at?new Date(r.completed_at).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}):"Race"}</div>
+                  <div style={{fontSize:11.5,color:C.muted,marginTop:2}}>{({race:"Race",mashup:"Mashup",practice:"Practice"})[r.mode||course.mode||"race"]||"Race"} · {ns} stages</div>
+                </div>
+                <div style={{textAlign:"right",flexShrink:0}}>
+                  <div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(r.total_time_ms)}</div>
+                  {isRec?crownChip:r.pb!=null?<div style={{marginTop:4}}><H2hPill d={r.pb}/></div>:null}
+                </div>
+                <Icon.ChevronRight size={16} color={C.mutedL}/>
+              </div>);})}
+            {note("Tap a race to see every stage split")}
+          </>)}
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onDelete(course.id)} style={{display:"block",margin:"14px auto 8px",background:"none",border:"none",color:C.red,fontSize:13,fontWeight:600}}>Delete course</button>}
+        <div style={{height:16}}/>
+      </div>
+      <div style={{padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 16px)",borderTop:`1px solid ${C.border}`,background:"#fff",flexShrink:0}}>
+        <button className="tap" onClick={()=>onStart(course)} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"13px 16px",color:C.text,fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+          <modeInfo.Ic size={16} color={C.blue}/>Start {modeInfo.label}
+        </button>
+      </div>
+      {run&&<CourseRunScreen run={run} stages={stages} onClose={()=>setRun(null)}/>}
+    </div>
+  );
+}
+function CourseCardOld({course,stages,userId,onStart,onDelete,onEdit,startOpen}){
   const [open,setOpen]=useState(!!startOpen);
   const courseStages=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
   const totalDist=courseStages.reduce((a,s)=>a+haversine(s.start,s.finish),0);
@@ -9933,6 +10112,8 @@ export default function App(){
   const [stagesFilter,setStagesFilter]=useState("all");
   const [coursesFilter,setCoursesFilter]=useState("stages");
   const [openCourseId,setOpenCourseId]=useState(null);
+  const [coursePageId,setCoursePageId]=useState(null);
+  const [courseStats,setCourseStats]=useState({});
   const [activeRace,setActiveRace]=useState(null);
   const [selectedStage,setSelectedStage]=useState(null);
   const [showSettings,setShowSettings]=useState(false);
@@ -9961,7 +10142,7 @@ export default function App(){
   const [inviteCode,setInviteCode]=useState(inviteRead);
   const [inviteMsg,setInviteMsg]=useState("");
     const feedCourse=(item)=>{const ctx=item.context||{};return courses.find(c=>String(c.id)===String(ctx.course_id))||courses.find(c=>(item.message||"").endsWith(": "+c.name))||null;};
-    const openCourse=(c)=>{setOpenCourseId(c.id);setCoursesFilter('courses');setTab('stages');};
+    const openCourse=(c)=>{setOpenCourseId(c.id);setCoursePageId(c.id);setCoursesFilter('courses');setTab('stages');};
     const goToStage=(stageId)=>{
   const stage=stages.find(s=>String(s.id)===String(stageId));
   if(!stage){alert("Couldn't find that stage");return;}
@@ -10141,6 +10322,9 @@ useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.e
       if(!data)return;
       const bestByCourse={};
       data.forEach(r=>{if(!bestByCourse[r.course_id]||r.total_time_ms<bestByCourse[r.course_id].total_time_ms){bestByCourse[r.course_id]={user_id:r.user_id,total_time_ms:r.total_time_ms};}});
+      const per={};data.forEach(r=>{const c=per[r.course_id]=per[r.course_id]||{};if(c[r.user_id]==null||r.total_time_ms<c[r.user_id])c[r.user_id]=r.total_time_ms;});
+      const cst={};Object.keys(per).forEach(cid=>{const c=per[cid],m=c[user.id],all=Object.values(c).sort((a,b)=>a-b);cst[cid]={mine:m??null,pos:m!=null?all.indexOf(m)+1:null,n:all.length};});
+      setCourseStats(cst);
       const mine=Object.entries(bestByCourse).filter(([,b])=>b.user_id===user.id);
       setCourseCRCount(mine.length);
             setCourseCRList(mine.map(([cid,b])=>{
@@ -10674,7 +10858,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                   <div style={{fontSize:13,color:C.muted,marginBottom:20,lineHeight:1.5}}>Choose Race or Mashup mode when building</div>
                   <button className="tap" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:"12px 24px",color:C.blue,fontSize:14,fontWeight:600}}>Build Your First Course</button>
                 </div>
-                ):courses.map(course=><CourseCard key={course.id} startOpen={String(openCourseId)===String(course.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
+                ):courses.map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
             </div>
           )}
         </div>
@@ -10689,6 +10873,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
+      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={()=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{}});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
@@ -10763,7 +10948,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
 
 
         {/* Tab bar */}
-      <div style={{position:"fixed",bottom:"calc(env(safe-area-inset-bottom, 0px) + 16px)",left:24,right:24,background:"rgba(255,255,255,0.08)",WebkitBackdropFilter:"blur(10px) saturate(1.8)",backdropFilter:"blur(10px) saturate(1.8)",border:"1px solid rgba(255,255,255,0.5)",borderRadius:22,boxShadow:"0 6px 22px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.05)",display:"flex",alignItems:"center",padding:"6px 4px 5px",zIndex:50}}>
+      <div style={{position:"fixed",bottom:"calc(env(safe-area-inset-bottom, 0px) + 16px)",left:24,right:24,visibility:coursePageId&&tab==="stages"?"hidden":"visible",background:"rgba(255,255,255,0.08)",WebkitBackdropFilter:"blur(10px) saturate(1.8)",backdropFilter:"blur(10px) saturate(1.8)",border:"1px solid rgba(255,255,255,0.5)",borderRadius:22,boxShadow:"0 6px 22px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.05)",display:"flex",alignItems:"center",padding:"6px 4px 5px",zIndex:50}}>
         {TABS.map(t=>{
           const active=tab===t.id;
           return(
