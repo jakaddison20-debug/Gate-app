@@ -10339,20 +10339,23 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"teams-1",
-  title:"Teams are here",
-  sub:"Ride together, plan sessions and take on other teams.",
+  id:"raceday-1",
+  title:"Race day update",
+  sub:"Everything you need for a full day of racing.",
   items:[
-    {k:"chat",t:"Team chat",s:"Message your team and share stages"},
-    {k:"cal",t:"Calendar",s:"Plan rides and see who is in"},
-    {k:"crown",t:"Monthly league",s:"Most stage runs wins. Medals every month"},
-    {k:"map",t:"Team map",s:"Everywhere your team has ridden"}
+    {k:"flag",t:"Race day results",s:"Podium, stage positions and a share image after every race"},
+    {k:"map",t:"Stage guide",s:"Live map on the race screen, and an alert if you go off the stage"},
+    {k:"cloud",t:"Trail conditions",s:"Dry, damp or wet for every stage, 7 days ahead"},
+    {k:"signal",t:"Works with no signal",s:"Open Rivl and race at trail centres with no signal"}
   ]
 };
 function WnIcon({k}){
   const p={width:22,height:22,viewBox:"0 0 24 24",fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
   if(k==="crown")return <TrophyCrown size={22} color={C.blue}/>;
   if(k==="map")return <Icon.Map size={22} color={C.blue}/>;
+  if(k==="flag")return <svg {...p}><path d="M4 22V4"/><path d="M4 4h13l-2.5 4.5L17 13H4"/></svg>;
+  if(k==="cloud")return <svg {...p}><path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z"/></svg>;
+  if(k==="signal")return <svg {...p}><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><circle cx="12" cy="20" r="1"/></svg>;
   if(k==="cal")return <svg {...p}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>;
   return <svg {...p}><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>;
 }
