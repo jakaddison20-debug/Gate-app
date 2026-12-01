@@ -2478,6 +2478,166 @@ function StageSpeedCard({stage,user,defaultOpen=false}){
 }
 
 // Slim row: distance (along the stage line), descent, gradient (steepest 50 m).
+// ---- Trail conditions: live weather for the stage's start (Open-Meteo, Met Office UK model) ----
+function wxFetch(stage,units){
+  const p=new URLSearchParams({latitude:stage.start.lat.toFixed(4),longitude:stage.start.lng.toFixed(4),hourly:'precipitation',current:'temperature_2m,wind_speed_10m,precipitation,weather_code',daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,sunset',past_days:'3',forecast_days:'7',timezone:'auto',wind_speed_unit:units==="imperial"?'mph':'kmh'});
+  const get=m=>fetch('https://api.open-meteo.com/v1/forecast?'+p.toString()+(m?'&models='+m:'')).then(r=>r.ok?r.json():Promise.reject(new Error('wx '+r.status)));
+  const ok=j=>j&&j.hourly&&j.hourly.precipitation&&j.hourly.precipitation.some(v=>v!=null)&&j.daily&&j.daily.weather_code&&j.daily.weather_code.some(v=>v!=null);
+  return get('ukmo_seamless').then(j=>ok(j)?j:get('')).catch(()=>get(''));
+}
+function wxKind(code){ // WMO weather codes -> icon + words
+  const c=code==null?3:code;
+  if(c===0)return{k:"sun",t:"Sunny"};if(c<=2)return{k:"part",t:"Sunny spells"};if(c===3)return{k:"cloud",t:"Cloudy"};
+  if(c===45||c===48)return{k:"fog",t:"Fog"};if(c>=51&&c<=57)return{k:"rain",t:"Drizzle"};
+  if(c===61)return{k:"rain",t:"Light rain"};if(c>=62&&c<=64)return{k:"rain",t:"Rain"};if(c>=65&&c<=67)return{k:"rain",t:"Heavy rain"};
+  if(c>=71&&c<=77)return{k:"snow",t:"Snow"};if(c>=80&&c<=82)return{k:"showers",t:"Showers"};if(c===85||c===86)return{k:"snow",t:"Snow showers"};
+  if(c>=95)return{k:"storm",t:"Thunderstorms"};return{k:"cloud",t:"Cloudy"};
+}
+function WxIcon({k,size=30}){
+  const sun=<><circle cx="12" cy="12" r="4.6" fill="#F5A524"/><g stroke="#F5A524" strokeWidth="1.9" strokeLinecap="round"><path d="M12 2.2v2.2M12 19.6v2.2M2.2 12h2.2M19.6 12h2.2M5.1 5.1l1.5 1.5M17.4 17.4l1.5 1.5M5.1 18.9l1.5-1.5M17.4 6.6l1.5-1.5"/></g></>;
+  const cloud=<path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z" fill="#C3C7CE"/>;
+  const drops=<g stroke="#3B82F6" strokeWidth="1.8" strokeLinecap="round"><path d="M8.5 20.5l-.8 2"/><path d="M12.5 20.5l-.8 2"/><path d="M16.5 20.5l-.8 2"/></g>;
+  const flakes=<g fill="#93C5FD"><circle cx="8" cy="21.3" r="1.1"/><circle cx="12" cy="22" r="1.1"/><circle cx="16" cy="21.3" r="1.1"/></g>;
+  const inner=k==="sun"?sun
+    :k==="part"?<><g transform="translate(5 -3) scale(.62)">{sun}</g><g transform="translate(0 -1)">{cloud}</g></>
+    :k==="cloud"?<g transform="translate(0 -1)">{cloud}</g>
+    :k==="fog"?<><g transform="translate(0 -4)">{cloud}</g><g stroke="#B8BCC4" strokeWidth="1.8" strokeLinecap="round"><path d="M5 18.5h14"/><path d="M7 21.5h10"/></g></>
+    :k==="showers"?<><g transform="translate(5 -3) scale(.62)">{sun}</g><g transform="translate(0 -3)">{cloud}</g>{drops}</>
+    :k==="snow"?<><g transform="translate(0 -3)">{cloud}</g>{flakes}</>
+    :k==="storm"?<><g transform="translate(0 -3)">{cloud}</g><path d="M12.6 16.2l-2.4 3.6h2.2l-1.2 3.2 3.4-4.4h-2.3l1.3-2.4z" fill="#F5A524"/></>
+    :<><g transform="translate(0 -3)">{cloud}</g>{drops}</>;
+  return <svg width={size} height={size} viewBox="0 0 24 24" style={{flexShrink:0}}>{inner}</svg>;
+}
+const TRAIL_LOOK={dry:{l:"Dry",c:"#15803D",bg:"#F0FDF4",bd:"#BBF7D0",i:0},damp:{l:"Damp",c:"#CA8A04",bg:"#FEFCE8",bd:"#FDE68A",i:1},wet:{l:"Wet",c:"#DC2626",bg:"#FEF2F2",bd:"#FECACA",i:2}};
+// how wet the ground is at hour index `at`: recent rain counts more, cold still air dries slower
+function trailScore(rain,at,temp,windMph){
+  let hl=30;if(temp>=12)hl*=0.7;else if(temp<8)hl*=1.25;if(windMph>=12)hl*=0.8;
+  let score=0,last=null,r48=0;
+  for(let i=at-1,age=0;i>=0&&age<120;i--,age++){score+=rain[i]*Math.pow(0.5,age/hl);if(age<48)r48+=rain[i];if(last===null&&rain[i]>=0.2)last=age;}
+  return{score,last,r48};
+}
+function trailDays(j){
+  const H=j.hourly,Dy=j.daily,rain=H.precipitation.map(v=>v||0);
+  const kmh=j.current_units&&j.current_units.wind_speed_10m==="km/h";
+  const toMph=w=>kmh?w/1.609:w;
+  const nowT=Date.parse(j.current.time)||Date.now();
+  let nowI=H.time.findIndex(x=>Date.parse(x)>nowT);if(nowI<0)nowI=rain.length;nowI=Math.max(1,nowI);
+  const today=j.current.time.slice(0,10);
+  const mm=x=>x<1?x.toFixed(1):String(Math.round(x));
+  const hourIdx=(day,h)=>H.time.indexOf(`${day}T${String(h).padStart(2,"0")}:00`);
+  const out=[];
+  Dy.time.forEach((day,di)=>{
+    if(day<today)return;
+    const isToday=day===today;
+    const temp=isToday?j.current.temperature_2m:Dy.temperature_2m_max[di];
+    const windMph=toMph(isToday?j.current.wind_speed_10m:(Dy.wind_speed_10m_max[di]||0));
+    const at=isToday?nowI:Math.max(1,hourIdx(day,12));
+    const {score,last,r48}=trailScore(rain,at,temp,windMph);
+    const s0=hourIdx(day,0),dayRain=s0>=0?rain.slice(s0,s0+24):[];
+    const dayTot=Dy.precipitation_sum[di]!=null?Dy.precipitation_sum[di]:dayRain.reduce((a,v)=>a+v,0);
+    const morning=s0>=0?rain.slice(s0+6,s0+12).reduce((a,v)=>a+v,0):0,afternoon=s0>=0?rain.slice(s0+12,s0+20).reduce((a,v)=>a+v,0):0;
+    const next12=rain.slice(nowI,nowI+12).reduce((a,v)=>a+v,0);
+    const rainingNow=isToday?(j.current.precipitation||0)>=0.3:rain.slice(Math.max(0,at-2),at+2).reduce((a,v)=>a+v,0)>=1;
+    let v=score<0.7?"dry":score<7?"damp":"wet";
+    if(rainingNow&&v==="dry")v="damp";
+    if(rainingNow&&score>=5)v="wet";
+    const goEarly=morning<0.3&&afternoon>=1?" Go early for the driest runs.":"";
+    let why;
+    if(isToday){
+      why=v==="dry"?`No rain ${last===null||last>=48?`for ${last===null?"5+":Math.floor(last/24)} days`:`for ${last} hours`}${next12>=0.5?`, but ${mm(next12)} mm is due in the next 12 hours`:" and none due"}. Expect fast, dry trails.`
+        :v==="damp"?(rainingNow?`${mm(r48)} mm in the last 48 hours and it's raining now. Expect damp corners and slippy roots.`
+          :last!==null&&last>=12&&next12<0.5?`${mm(r48)} mm in the last 48 hours, dry for ${last} hours${windMph>=12?" with a breeze":""}, so it's drying out. Roots and rocks may still be greasy.`
+          :`${mm(r48)} mm in the last 48 hours${temp<8&&windMph<10?" and cool, still air, so it's drying slowly":""}. Expect damp corners and slippy roots.`)
+        :`${mm(r48)} mm of rain in the last 48 hours${next12>=1?`, and ${mm(next12)} mm more due in the next 12 hours`:""}. Expect mud and standing water; you might not beat your best today.`;
+    }else{
+      why=v==="dry"?(dayTot<0.2?"Dry all day and the ground should have dried out. A good day to chase a time.":`Only ${mm(dayTot)} mm due and the ground should be dry. A good day to chase a time.`)+goEarly
+        :v==="damp"?(dayTot>=0.5?`${mm(dayTot)} mm of rain due. Expect damp corners and slippy roots.${goEarly}`:`Dry, but the ground will still be soft from earlier rain, so it's drying out. Roots will be greasy.`)
+        :`${mm(dayTot)} mm of rain due${r48>=5?" on top of already wet ground":""}. Expect mud and standing water.${goEarly}`;
+    }
+    const kind=wxKind(isToday&&j.current.weather_code!=null?j.current.weather_code:Dy.weather_code[di]);
+    out.push({day,isToday,label:isToday?"Today":new Date(day+"T12:00:00").toLocaleDateString('en-GB',{weekday:'short'}),v,why,kind,
+      t:Math.round(isToday?j.current.temperature_2m:Dy.temperature_2m_max[di]),hi:Math.round(Dy.temperature_2m_max[di]),lo:Math.round(Dy.temperature_2m_min[di]),
+      rain:dayTot,wind:Math.round(isToday?j.current.wind_speed_10m:(Dy.wind_speed_10m_max[di]||0)),sunset:Dy.sunset&&Dy.sunset[di]?Dy.sunset[di].slice(11,16):null,dayRain});
+  });
+  const h12=t=>{const h=new Date(Date.parse(t)).getHours();return h===0?"12am":h<12?`${h}am`:h===12?"12pm":`${h-12}pm`;};
+  const lab=(arr,start)=>arr.map((_,i)=>i%6===0&&H.time[start+i]?h12(H.time[start+i]):"");
+  const last24=rain.slice(Math.max(0,nowI-24),nowI),next24=rain.slice(nowI,nowI+24);
+  return{days:out,last24,last24Labels:lab(last24,Math.max(0,nowI-24)),next24,next24Labels:lab(next24,nowI).map((l,i)=>i===0?"now":l),windUnit:kmh?"km/h":"mph"};
+}
+function StageConditionsCard({stage,units}){
+  const key='rivl_wx2_'+stage.id+'_'+(units==="imperial"?'i':'m');
+  const [wx,setWx]=useState(null);
+  const [err,setErr]=useState(false);
+  const [sel,setSel]=useState(0);
+  const [rt,setRt]=useState("next");
+  useEffect(()=>{
+    let off=false;setErr(false);setSel(0);
+    let cached=null;try{cached=JSON.parse(localStorage.getItem(key)||'null');}catch(e){}
+    setWx(cached&&cached.j?cached:null);
+    if(cached&&cached.j&&Date.now()-cached.at<30*60*1000)return; // fresh enough (weather updates hourly)
+    wxFetch(stage,units).then(j=>{if(off)return;const o={j,at:Date.now()};setWx(o);try{localStorage.setItem(key,JSON.stringify(o));}catch(e){}}).catch(()=>{if(!off)setErr(true);});
+    return()=>{off=true;};
+  },[stage.id,units]);
+  let T=null;try{T=wx?trailDays(wx.j):null;}catch(e){T=null;}
+  const updated=wx?new Date(wx.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):"";
+  const card={margin:"16px 16px 0",background:C.surface,borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden"};
+  if(!T||!T.days.length)return(
+    <div style={{...card,display:"flex",alignItems:"center",gap:16,padding:"18px 16px"}}>
+      <div style={{width:56,height:56,borderRadius:16,background:"#fff",border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><WxIcon k="cloud" size={30}/></div>
+      <div><div style={{fontSize:16,fontWeight:700,color:C.text}}>Trail conditions</div><div style={{fontSize:13,color:C.muted,marginTop:2}}>{err?"Weather unavailable right now":"Checking the weather…"}</div></div>
+    </div>
+  );
+  const d=T.days[Math.min(sel,T.days.length-1)],look=TRAIL_LOOK[d.v];
+  const segCols=[TRAIL_LOOK.dry.c,TRAIL_LOOK.damp.c,TRAIL_LOOK.wet.c];
+  const arr=d.isToday?(rt==="last"?T.last24:T.next24):d.dayRain;
+  const labels=d.isToday?(rt==="last"?T.last24Labels:T.next24Labels):["12am","","","","","","6am","","","","","","12pm","","","","","","6pm","","","","",""];
+  const tot=arr.reduce((a,v)=>a+v,0),max=Math.max(1,...arr);
+  const line={borderTop:"1px solid #EFEFEC",background:"#fff"};
+  const mm=x=>x<1?x.toFixed(1):String(Math.round(x));
+  return(
+    <div style={card}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"16px 16px 12px"}}>
+        <div style={{fontSize:16,fontWeight:700,color:C.text}}>Trail conditions</div>
+        <div style={{fontSize:11.5,color:"#9A9A98"}}>Updated {updated}</div>
+      </div>
+      <div style={{display:"flex",gap:6,overflowX:"auto",padding:"0 12px 14px",scrollbarWidth:"none"}}>
+        {T.days.map((x,i)=><button key={x.day} className="tap" onClick={()=>setSel(i)} style={{flex:"0 0 auto",width:62,borderRadius:14,padding:"9px 0 8px",display:"flex",flexDirection:"column",alignItems:"center",gap:5,border:`1.5px solid ${i===sel?C.text:"transparent"}`,background:i===sel?"#fff":"transparent",boxShadow:i===sel?"0 2px 8px rgba(0,0,0,0.06)":"none"}}>
+          <span style={{fontSize:12.5,fontWeight:700,color:C.text}}>{x.label}</span>
+          <WxIcon k={x.kind.k} size={30}/>
+          <span style={{fontSize:12,fontWeight:700,color:C.text}}>{x.hi}° <span style={{color:"#9A9A98",fontWeight:500}}>{x.lo}°</span></span>
+          <span style={{width:22,height:4,borderRadius:2,background:TRAIL_LOOK[x.v].c}}/>
+        </button>)}
+      </div>
+      <div style={{borderTop:`1px solid ${C.border}`,background:"#fff",padding:"16px 16px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{fontSize:18,fontWeight:800,borderRadius:12,padding:"6px 14px",border:`1px solid ${look.bd}`,background:look.bg,color:look.c,flexShrink:0}}>{look.l}</div>
+          <div style={{flex:1,minWidth:0,fontSize:12.5,lineHeight:1.4,color:"#4A4A4A"}}>{d.why}</div>
+        </div>
+        <div style={{display:"flex",gap:3,marginTop:14}}>{[0,1,2].map(i=><div key={i} style={{flex:1,height:6,borderRadius:3,background:i<=look.i?segCols[i]:"#ECECEA",opacity:i<look.i?0.35:1}}/>)}</div>
+        <div style={{display:"flex",marginTop:5}}>{["Dry","Damp","Wet"].map((x,i)=><span key={x} style={{flex:1,fontSize:9.5,fontWeight:i===look.i?800:600,color:i===look.i?C.text:"#9A9A98",textAlign:i===0?"left":i===2?"right":"center"}}>{x}</span>)}</div>
+      </div>
+      <div style={{...line,display:"flex",alignItems:"center",gap:12,padding:"12px 16px"}}>
+        <WxIcon k={d.kind.k} size={34}/>
+        <div style={{flex:1,minWidth:0}}><div style={{fontSize:14,fontWeight:700,color:C.text}}>{d.kind.t}</div><div style={{fontSize:12,color:C.muted}}>Low {d.lo}° · High {d.hi}°</div></div>
+        <div style={{fontSize:30,fontWeight:800,letterSpacing:-1,color:C.text}}>{d.t}°</div>
+      </div>
+      <div style={{...line,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+        {[[<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.7s6 6.6 6 11.3a6 6 0 0 1-12 0c0-4.7 6-11.3 6-11.3z"/></svg>,`${mm(d.rain)} mm`,"rain"],
+          [<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg>,`${d.wind} ${T.windUnit}`,""],
+          [<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>,d.sunset||"—","dark"]].map(([ic,v,s],i)=>
+          <div key={i} style={{padding:"10px 6px",display:"flex",alignItems:"center",justifyContent:"center",gap:6,fontSize:12.5,fontWeight:700,color:C.text,borderLeft:i?"1px solid #EFEFEC":"none"}}>{ic}{v}{s&&<span style={{fontWeight:500,color:C.muted,fontSize:11.5}}>{s}</span>}</div>)}
+      </div>
+      <div style={{...line,padding:"12px 14px"}}>
+        {d.isToday
+          ?<div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}><div style={{flex:1}}><LbSeg full value={rt} onChange={setRt} options={[{val:"last",label:"Last 24h"},{val:"next",label:"Next 24h"}]}/></div><div style={{fontSize:13,fontWeight:800,color:C.text,whiteSpace:"nowrap"}}>{tot.toFixed(1)} mm</div></div>
+          :<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Rain on {d.label}, by hour</div><div style={{fontSize:13,fontWeight:800,color:C.text}}>{tot.toFixed(1)} mm</div></div>}
+        <div style={{display:"flex",alignItems:"flex-end",gap:2,height:56}}>{arr.map((v,i)=><div key={i} style={{flex:1,height:Math.max(3,Math.round(v/max*56)),background:v<0.05?"#E6E6E6":"#60A5FA",borderRadius:"3px 3px 0 0"}}/>)}</div>
+        <div style={{display:"flex",gap:2,marginTop:4}}>{labels.map((l,i)=><div key={i} style={{flex:1,fontSize:9.5,color:"#9A9A98",whiteSpace:"nowrap",overflow:"visible"}}>{l}</div>)}</div>
+      </div>
+      <div style={{...line,display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#9A9A98",padding:"10px 14px 12px"}}><span>For this stage's start</span><span>Weather: Open-Meteo · Met Office</span></div>
+    </div>
+  );
+}
 function StageInfoRow({stage,units,heightUnit}){
   const [descFt,setDescFt]=useState(undefined); // undefined = loading, null = unavailable
   const [steep,setSteep]=useState(undefined);
@@ -2636,6 +2796,7 @@ if(lbFiltered){
     
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
+            <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
 <StageConsistencyCard runs={myAttempts} wet={wetDays} onToggleWet={toggleWetDay}/>
