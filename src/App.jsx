@@ -1061,7 +1061,7 @@ map.current.addImage('stage-pin',ctx.getImageData(0,0,24,24));
 
                 stages.forEach(stage=>{
 
-          const diffColors={blue:'#2563EB',red:'#DC2626',black:'#1A1A1A'};
+          const diffColors={blue:'#2563EB',blue2:'#2563EB',red:'#DC2626',red2:'#DC2626',black:'#1A1A1A',black2:'#1A1A1A'};
           const stageColor=diffColors[stage.difficulty]||'#2563EB';
           const startEl=document.createElement('div');startEl.innerHTML=`<div style="width:18px;height:18px;transform-origin:center;transition:transform 0.1s ease;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));"><svg width="14" height="18" viewBox="0 0 18 24" style="display:block;margin:0 auto;overflow:visible"><path d="M9 1L17 12 9 23 1 12z" fill="${stageColor}" stroke="white" stroke-width="2.6" stroke-linejoin="round"/></svg></div>`;
           new mapboxgl.Marker({element:startEl}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
@@ -1560,6 +1560,145 @@ const medianOf=a=>{const v=[...a].sort((x,y)=>x-y),m=Math.floor(v.length/2);retu
 // 0% → 100, 1.5% → 90, 3% → 75, 5% → 55, 8%+ → 0. A run over 10% slower than the middle run is left out as a mistake.
 // Last 3 kept runs each 0.3 s+ faster = 100 "Getting faster". Needs 5 runs in the same conditions; stages under 30 s aren't scored.
 const CONS_RUNS=5,CONS_MIN_MS=30000;
+// ---- Run conditions: Dry / Damp / Wet for each of your runs, from the weather at the stage on the day you rode (Open-Meteo history). Saved on this device so each run is only looked up once. ----
+const RC_KEY='rivl_rc1';
+function rcLoad(){try{const o=JSON.parse(localStorage.getItem(RC_KEY)||'{}');return o&&typeof o==='object'?o:{};}catch(e){return {};}}
+function rcSave(o){try{localStorage.setItem(RC_KEY,JSON.stringify(o));}catch(e){}}
+// hourly rain, temperature and wind (mph) around the stage, from `fromMs` to `toMs`. Returns Map(hour in ms -> [rain mm, temp C, wind mph]) or null.
+function rcHourly(lat,lng,fromMs,toMs){
+  const day=864e5,now=Date.now(),iso=ms=>new Date(ms).toISOString().slice(0,10);
+  const q='latitude='+lat.toFixed(2)+'&longitude='+lng.toFixed(2)+'&hourly=precipitation,temperature_2m,wind_speed_10m&wind_speed_unit=mph&timezone=UTC';
+  const get=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+  const jobs=[];
+  if(fromMs<now-85*day&&fromMs<=now-5*day)jobs.push(get('https://archive-api.open-meteo.com/v1/archive?'+q+'&start_date='+iso(fromMs)+'&end_date='+iso(Math.min(toMs,now-5*day))));
+  if(toMs>now-85*day)jobs.push(get('https://api.open-meteo.com/v1/forecast?'+q+'&past_days=92&forecast_days=1'));
+  return Promise.all(jobs).then(rs=>{
+    const m=new Map();
+    rs.forEach(j=>{if(!j||!j.hourly||!j.hourly.time)return;const H=j.hourly;H.time.forEach((t,i)=>{const ms=Date.parse(t+'Z');if(H.precipitation[i]==null&&m.has(ms))return;m.set(ms,[H.precipitation[i]||0,H.temperature_2m[i],H.wind_speed_10m[i]]);});});
+    return m.size?m:null;
+  });
+}
+// same Dry / Damp / Wet rule as the Trail conditions card, worked out for the hour you rode
+function rcVerdict(m,t){
+  const HR=36e5,at=Math.floor(t/HR)*HR,w=m.get(at);
+  if(!w)return null;
+  const rain=[];for(let i=-120;i<=2;i++){const v=m.get(at+i*HR);rain.push(v?v[0]:0);}
+  const temp=w[1]==null?10:w[1],wind=w[2]==null?0:w[2];
+  const {score}=trailScore(rain,120,temp,wind);
+  const near=rain.slice(118,122).reduce((a,b)=>a+b,0);
+  let v=score<0.7?"dry":score<7?"damp":"wet";
+  if(near>=1&&v==="dry")v="damp";
+  if(near>=1&&score>=5)v="wet";
+  return v;
+}
+// stages: one stage or a list of stages. runs: your runs (created_at, plus stage_id when there is more than one stage).
+// Returns {kinds: Map(created_at -> "dry"|"damp"|"wet"), wet: Set(created_at of damp or wet runs)}
+function useRunConditions(stages,runs){
+  const list=Array.isArray(stages)?stages:(stages?[stages]:[]);
+  const sig=list.map(s=>s.id+":"+(s.start?s.start.lat+","+s.start.lng:"")).join(";");
+  const [store,setStore]=useState(rcLoad);
+  const sidOf=r=>String(r.stage_id!=null?r.stage_id:(list[0]?list[0].id:""));
+  useEffect(()=>{
+    if(!runs||!runs.length)return;
+    let off=false;
+    const byId={};list.forEach(s=>{if(s&&s.start&&s.start.lat!=null&&s.start.lng!=null)byId[String(s.id)]=s;});
+    const have=rcLoad(),cells={};
+    runs.forEach(r=>{
+      const sid=sidOf(r),st=byId[sid],k=sid+"|"+r.created_at,t=Date.parse(r.created_at);
+      if(!st||have[k]||!(t>0))return;
+      const ck=st.start.lat.toFixed(1)+","+st.start.lng.toFixed(1);
+      (cells[ck]=cells[ck]||{lat:st.start.lat,lng:st.start.lng,items:[]}).items.push({k,t});
+    });
+    const cks=Object.keys(cells);
+    if(!cks.length)return;
+    (async()=>{
+      const cur=rcLoad();let dirty=false;
+      for(let i=0;i<cks.length;i+=3){
+        await Promise.all(cks.slice(i,i+3).map(async ck=>{
+          const c=cells[ck],ts=c.items.map(x=>x.t);
+          const m=await rcHourly(c.lat,c.lng,Math.min(...ts)-6*864e5,Math.max(...ts)+864e5);
+          if(!m)return;
+          c.items.forEach(x=>{const v=rcVerdict(m,x.t);if(v){cur[x.k]=v==="dry"?"d":v==="damp"?"m":"w";dirty=true;}});
+        }));
+        if(dirty){rcSave(cur);if(!off)setStore({...cur});}
+      }
+    })();
+    return()=>{off=true;};
+  },[runs,sig]);
+  return useMemo(()=>{
+    const kinds=new Map(),wet=new Set();
+    (runs||[]).forEach(r=>{
+      const v=store[sidOf(r)+"|"+r.created_at];
+      if(!v)return;
+      kinds.set(r.created_at,v==="d"?"dry":v==="m"?"damp":"wet");
+      if(v!=="d")wet.add(r.created_at);
+    });
+    return{kinds,wet};
+  },[store,runs,sig]);
+}
+// Consistency using the weather. Damp and wet runs are compared together, dry runs together. If neither group has 5 runs yet, your last 5 runs of any conditions are used ("mixed").
+function consistencyFromRunsC(runs,kinds){
+  if(!runs||runs.length===0)return null;
+  const sorted=[...runs].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  if(medianOf(sorted.map(r=>r.time_ms))<CONS_MIN_MS)return{tooShort:true};
+  const kd=r=>(kinds&&kinds.get(r.created_at))||null;
+  const isWet=r=>{const k=kd(r);return k==="damp"||k==="wet";};
+  const latestWet=isWet(sorted[sorted.length-1]);
+  const same=sorted.filter(r=>isWet(r)===latestWet),other=sorted.filter(r=>isWet(r)!==latestWet);
+  let pool,basis;
+  if(same.length>=CONS_RUNS){pool=same;basis=latestWet?"wet":"dry";}
+  else if(other.length>=CONS_RUNS){pool=other;basis=latestWet?"dry":"wet";}
+  else if(sorted.length>=CONS_RUNS){pool=sorted;basis="mixed";}
+  else return{notYet:true,have:sorted.length};
+  const lastRuns=pool.slice(-CONS_RUNS),last=lastRuns.map(r=>r.time_ms);
+  if(!lastRuns.some(r=>kd(r)))basis="any";
+  const med=medianOf(last);
+  const out=last.map(t=>t>med*1.1);
+  const kept=last.filter((t,i)=>!out[i]);
+  const mean=kept.reduce((a,b)=>a+b,0)/kept.length;
+  const avgDevMs=kept.reduce((a,t)=>a+Math.abs(t-mean),0)/kept.length;
+  const pct=avgDevMs/mean*100;
+  const m=kept.length;
+  const improving=m>=3&&kept[m-3]-kept[m-2]>=300&&kept[m-2]-kept[m-1]>=300;
+  const score=improving?100:Math.round(consistencyPctScore(pct));
+  return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,pct,mean,best:Math.min(...kept),worst:Math.max(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:kd(r),at:r.created_at})),runsUsed:m,totalRuns:runs.length,dropped:last.length-m,basis,avgGapMs:avgDevMs,avg:mean};
+}
+// The run list inside the Consistency card: newest first, with the weather condition of each run
+function ConsistencyRunList({res,foot}){
+  const n=res.runs.length,b=res.basis;
+  const intro=b==="dry"?`Your last ${n} dry runs`:b==="wet"?`Your last ${n} damp or wet runs`:b==="mixed"?`Your last ${n} runs, wet and dry mixed,`:`Your last ${n} runs`;
+  const rows=res.runs.map((x,i)=>({...x,i})).reverse();
+  const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+  return(
+    <>
+      <div style={{fontSize:12,color:C.muted,margin:"0 0 8px",lineHeight:1.4}}>{intro} against your average of {fmtRun(res.mean)}.</div>
+      <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden"}}>
+        {rows.map((x,j)=>{
+          const isBest=!x.out&&x.t===res.best,d=(x.t-res.mean)/1000,lk=x.k?TRAIL_LOOK[x.k]:null;
+          return(
+            <div key={x.i} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 12px",borderTop:j?`1px solid ${C.border}`:"none",opacity:x.out?0.7:1}}>
+              <div style={{width:46,fontSize:13,fontWeight:600,color:C.text}}>{dayOf(x.at)}</div>
+              {lk&&<span style={{display:"inline-flex",alignItems:"center",fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:999,border:`1px solid ${lk.bd}`,background:lk.bg,color:lk.c}}>{lk.l}</span>}
+              <div style={{flex:1,textAlign:"right",fontSize:14,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtRun(x.t)}</div>
+              {x.out
+                ?<span style={{minWidth:62,textAlign:"center",fontSize:12,fontWeight:600,color:"#9A9A9A",border:"1px dashed #D6D6D6",borderRadius:999,padding:"2px 8px",background:"#fff"}}>Left out</span>
+                :<span style={{minWidth:62,textAlign:"center",fontSize:12,fontWeight:700,padding:"3px 8px",borderRadius:999,background:isBest?"#EFF6FF":C.surface,color:isBest?C.blue:C.text}}>{d>=0?"+":"−"}{Math.abs(d).toFixed(1)}s{isBest?" · best":""}</span>}
+            </div>
+          );
+        })}
+      </div>
+      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
+      {b==="mixed"&&<div style={{display:"flex",gap:8,alignItems:"flex-start",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"9px 11px",marginTop:10,fontSize:11.5,color:C.muted,lineHeight:1.4}}>
+        <div style={{display:"flex",gap:3,marginTop:4}}><i style={{width:7,height:7,borderRadius:"50%",background:TRAIL_LOOK.dry.c,display:"block"}}/><i style={{width:7,height:7,borderRadius:"50%",background:TRAIL_LOOK.wet.c,display:"block"}}/></div>
+        <div>Not enough runs in the same conditions yet. Once you have 5 dry runs or 5 damp or wet runs, only those count.</div>
+      </div>}
+      {foot&&<div style={{display:"flex",gap:7,alignItems:"flex-start",marginTop:12,fontSize:11.5,color:C.muted,lineHeight:1.4}}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,marginTop:1}}><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 1 0 6 13.5a3 3 0 0 0 .5 5.5h11z"/></svg>
+        <div>Conditions come from the weather at this stage on the day you rode.</div>
+      </div>}
+    </>
+  );
+}
 function consistencyPctScore(p){const P=[[0,100],[1.5,90],[3,75],[5,55],[8,0]];if(p>=8)return 0;for(let i=1;i<P.length;i++){if(p<=P[i][0]){const a=P[i-1],b=P[i];return a[1]+(b[1]-a[1])*(p-a[0])/(b[0]-a[0]);}}return 0;}
 const fmtRun=ms=>{const s=Math.round(ms/100)/10,m=Math.floor(s/60),r=s-m*60;return m?`${m}:${r<10?"0":""}${r.toFixed(1)}`:r.toFixed(1);};
 function consistencyFromRuns(runs,wet){
@@ -1635,10 +1774,10 @@ function ConsistencyRing({score,size=54,stroke=5,fontSize=18,label,color:ringCol
     </div>
   );
 }
-function StageConsistencyCard({runs,wet,onToggleWet}){
+function StageConsistencyCard({runs,cond,wet,onToggleWet}){
   const [open,setOpen]=useState(false);
   if(!runs||runs.length===0)return null;
-  const res=consistencyFromRuns(runs,wet);
+  const res=consistencyFromRunsC(runs,cond);
   if(!res||res.tooShort||res.notYet){const left=CONS_RUNS-((res&&res.have)||0);return(
     <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,padding:"14px 16px",border:`1px solid ${C.border}`,fontSize:13,color:C.muted}}>{res&&res.tooShort?"Consistency is only scored on stages over 30 seconds":`Ride this stage ${left} more time${left===1?"":"s"} to get your consistency score`}</div>
   );}
@@ -1654,7 +1793,7 @@ function StageConsistencyCard({runs,wet,onToggleWet}){
       </button>
       {open&&(
         <div style={{padding:"0 16px 14px"}}>
-          <ConsistencyRunChips res={res}/>
+<ConsistencyRunList res={res} foot/>
           {onToggleWet&&(()=>{const days=[];[...runs].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).forEach(r=>{const k=wetKey(r.created_at);if(!days.includes(k))days.push(k);});return(<div style={{marginTop:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:6}}>Mark wet days</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{days.slice(0,6).map(k=>{const on=wet&&wet.has(k);const[yy,mm,dd]=k.split("-").map(Number);return <button key={k} className="tap" onClick={()=>onToggleWet(k)} style={{padding:"6px 10px",borderRadius:10,border:`1px solid ${on?C.blue:C.border}`,background:on?"#EFF6FF":"#fff",fontSize:12,fontWeight:600,color:on?C.blue:C.muted}}>{new Date(yy,mm-1,dd).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}{on?" · Wet":""}</button>;})}</div></div>);})()}
         </div>
       )}
@@ -2884,7 +3023,7 @@ const [rank,setRank]=useState({total:0,myPos:0});
 const [myAttempts,setMyAttempts]=useState([]);
 const [ghostPick,setGhostPick]=useState(false);
 const [goalMs,setGoalMs]=useState(null);
-const {wet:wetDays,toggle:toggleWetDay}=useWetDays(user);
+const runCond=useRunConditions(stage,myAttempts);
 const [editingName,setEditingName]=useState(false);
 const [nameVal,setNameVal]=useState(stage.name);
 const [savingName,setSavingName]=useState(false);
@@ -2971,7 +3110,7 @@ if(lbFiltered){
 <div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>DIFFICULTY</div>
 <div style={{display:"flex",gap:8}}>
 {DIFFICULTIES.map(d=>{const on=difficulty===d.val;return(
-<button key={d.val} className="tap" onClick={()=>setDifficulty(d.val)} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"9px 0",borderRadius:10,border:on?`1.5px solid ${d.color}`:`1px solid ${C.border}`,background:on?"#fff":C.surface,fontSize:13,fontWeight:on?700:600,color:on?d.color:C.muted}}><DifficultyDiamond color={d.color} size={13}/>{d.label}</button>
+d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={difficulty} onChange={setDifficulty}/></div>:null
 );})}
 </div>
 <div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>TRAIL BUILT BY</div>
@@ -3005,7 +3144,7 @@ if(lbFiltered){
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
-<StageConsistencyCard runs={myAttempts} wet={wetDays} onToggleWet={toggleWetDay}/>
+<StageConsistencyCard runs={myAttempts} cond={runCond.kinds}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
 <StageImprovementCard myAttempts={myAttempts}/>
@@ -3263,7 +3402,9 @@ function ActivityCard({item}){
 // ── Segment Row ───────────────────────────────────────────────────────────────
 function TallDiamond({color,size=20,halo=false}){
   const w=Math.round(size*0.82);
-  return <svg width={w} height={size} viewBox="0 0 18 24" style={{overflow:"visible",display:"block"}}><path d="M9 1L17 12 9 23 1 12z" fill={color} stroke={halo?"#fff":"none"} strokeWidth={halo?3.2:0} strokeLinejoin="round" paintOrder="stroke"/></svg>;
+  const one=(h,ml)=><svg width={w} height={size} viewBox="0 0 18 24" style={{overflow:"visible",display:"block",marginLeft:ml||0}}><path d="M9 1L17 12 9 23 1 12z" fill={color} stroke={h?"#fff":"none"} strokeWidth={h?3.2:0} strokeLinejoin="round" paintOrder="stroke"/></svg>;
+  if(DOUBLE_COLORS.includes(color))return <span style={{display:"flex",alignItems:"center"}}>{one(halo)}{one(true,-Math.round(size*0.33))}</span>;
+  return one(halo);
 }
 function MapPinIcon({size=16,color="#1A1A1A"}){
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>;
@@ -3291,7 +3432,9 @@ function SegmentRow({stage,onPress}){
   );
 }
 function PositionBadge({pos,size=32}){const crownColor=pos===1?"#C9A227":pos===2?"#AEB2B8":pos===3?"#AD8158":null;return(<div style={{display:"flex",flexDirection:"column",alignItems:"center"}}>{crownColor&&<svg width={size*0.5} height={size*0.4} viewBox="0 0 24 20" style={{marginBottom:-size*0.06}}><path d="M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z" fill={crownColor} stroke={crownColor} strokeLinejoin="round" strokeWidth="1"/><rect x="3" y="17" width="17" height="2.6" rx="1" fill={crownColor}/></svg>}<span style={{fontSize:size*0.44,fontWeight:800,color:C.text,letterSpacing:-0.5}}>P{pos}</span></div>);}
-const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"red",label:"Red",color:C.red},{val:"black",label:"Black",color:"#1A1A1A"}];
+const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"blue2",label:"Double blue",color:"#2563EC"},{val:"red",label:"Red",color:C.red},{val:"red2",label:"Double red",color:"#DC2627"},{val:"black",label:"Black",color:"#1A1A1A"},{val:"black2",label:"Double black",color:"#1A1A1B"}];
+// the three double levels use a colour one step off the single one, so the diamond knows to draw two
+const DOUBLE_COLORS=["#2563EC","#DC2627","#1A1A1B"];
 function DifficultyDiamond({color,size=20}){
   return <TallDiamond color={color} size={size}/>;
 }
@@ -3305,6 +3448,142 @@ function DifficultyPicker({value,onChange}){
         </button>
       ))}
     </div>
+  );
+}
+// ---------- Map filters: Filters button + drop-down panel on the Map tab ----------
+const MF_DEFAULT={len:[0,1],seen:"all",cond:"any"};
+const MF_CACHE={};
+const mfLenMax=units=>units==="imperial"?3:5;
+const mfActiveCount=(diff,mf)=>(Object.keys(diff).length?1:0)+((mf.len[0]>0||mf.len[1]<1)?1:0)+(mf.seen!=="all"?1:0)+(mf.cond!=="any"?1:0);
+function mfMatch(s,mf,conds,units){
+  if(mf.len[0]>0||mf.len[1]<1){
+    const f=stageLengthM(s)/(units==="imperial"?1609.344:1000)/mfLenMax(units);
+    if(f<mf.len[0]-0.0005)return false;
+    if(mf.len[1]<1&&f>mf.len[1]+0.0005)return false;
+  }
+  if(mf.seen==="new"&&s.time)return false;
+  if(mf.seen==="ridden"&&!s.time)return false;
+  if(mf.seen==="crown"&&!s.cr)return false;
+  if(mf.cond!=="any"){const v=conds[s.id];if(v){if(mf.cond==="dry"&&v!=="dry")return false;if(mf.cond==="notwet"&&v==="wet")return false;}}
+  return true;
+}
+// Same Dry / Damp / Wet rule as the stage page conditions card, for "right now"
+function mfVerdict(j){
+  try{
+    const H=j.hourly,c=j.current,rain=H.precipitation.map(v=>v||0);
+    const nowT=Date.parse(c.time)||Date.now();
+    let nowI=H.time.findIndex(x=>Date.parse(x)>nowT);if(nowI<0)nowI=rain.length;nowI=Math.max(1,nowI);
+    const kmh=j.current_units&&j.current_units.wind_speed_10m==="km/h";
+    const wind=kmh?c.wind_speed_10m/1.609:c.wind_speed_10m;
+    const {score}=trailScore(rain,nowI,c.temperature_2m,wind);
+    const raining=(c.precipitation||0)>=0.3;
+    let v=score<0.7?"dry":score<7?"damp":"wet";
+    if(raining&&v==="dry")v="damp";
+    if(raining&&score>=5)v="wet";
+    return v;
+  }catch(e){return null;}
+}
+// one weather request for many places at once (Open-Meteo takes a list of locations)
+function mfWeather(ks){
+  const p=new URLSearchParams({latitude:ks.map(k=>k.split(",")[0]).join(","),longitude:ks.map(k=>k.split(",")[1]).join(","),hourly:"precipitation",current:"temperature_2m,wind_speed_10m,precipitation",past_days:"3",forecast_days:"1",timezone:"UTC",wind_speed_unit:"mph"});
+  const get=m=>fetch("https://api.open-meteo.com/v1/forecast?"+p.toString()+(m?"&models="+m:"")).then(r=>r.ok?r.json():Promise.reject(new Error("wx "+r.status)));
+  const good=j=>(Array.isArray(j)?j:[j]).every(x=>x&&x.hourly&&x.hourly.precipitation&&x.hourly.precipitation.some(v=>v!=null)&&x.current);
+  return get("ukmo_seamless").then(j=>good(j)?j:get("")).catch(()=>get("")).then(j=>(Array.isArray(j)?j:[j]).map(mfVerdict));
+}
+// Looks up the weather for every stage start (grouped into ~7 mile squares), only while the Conditions filter is on
+function useStageConds(stages,on){
+  const [conds,setConds]=useState({});
+  const [st,setSt]=useState("idle");
+  const key=on?stages.map(s=>s.id).join(","):"";
+  useEffect(()=>{
+    if(!on||!stages.length)return;
+    let dead=false;
+    const cells={};
+    stages.forEach(s=>{if(!s.start||s.start.lat==null||s.start.lng==null)return;const k=(Math.round(s.start.lat*10)/10).toFixed(1)+","+(Math.round(s.start.lng*10)/10).toFixed(1);(cells[k]=cells[k]||[]).push(s.id);});
+    const keys=Object.keys(cells),res={},now=Date.now();
+    const need=keys.filter(k=>{const c=MF_CACHE[k];if(c&&now-c.at<30*60*1000){res[k]=c.v;return false;}return true;});
+    const apply=()=>{if(dead)return;const o={};keys.forEach(k=>{if(res[k])cells[k].forEach(id=>{o[id]=res[k];});});setConds(o);};
+    apply();
+    if(!need.length){setSt("ok");return;}
+    setSt("loading");
+    const chunks=[];for(let i=0;i<need.length;i+=40)chunks.push(need.slice(i,i+40));
+    Promise.all(chunks.map(ch=>mfWeather(ch).then(out=>{ch.forEach((k,i)=>{if(out[i]){MF_CACHE[k]={at:Date.now(),v:out[i]};res[k]=out[i];}});}).catch(()=>{}))).then(()=>{if(dead)return;apply();setSt(need.some(k=>res[k])||keys.some(k=>res[k])?"ok":"fail");});
+    return()=>{dead=true;};
+  },[key]);
+  return{conds,st};
+}
+function MfSeg({options,value,onChange}){
+  return(
+    <div style={{display:"flex",background:C.surface,borderRadius:8,padding:2,gap:2,width:"100%",boxSizing:"border-box"}}>
+      {options.map(o=>(
+        <button key={o.val} className="tap" onClick={()=>onChange(o.val)} style={{flex:1,padding:"6px 4px",borderRadius:6,background:value===o.val?"#fff":"none",border:"none",fontSize:12,fontWeight:value===o.val?600:400,color:value===o.val?C.text:C.muted,boxShadow:value===o.val?"0 1px 3px rgba(0,0,0,0.1)":"none",whiteSpace:"nowrap"}}>{o.label}</button>
+      ))}
+    </div>
+  );
+}
+function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
+  const [open,setOpen]=useState(false);
+  const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+  const imp=units==="imperial",mx=mfLenMax(units),N=mx*10,uLab=imp?"mi":"km";
+  const lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
+  const setLen=(a,b)=>setMf({...mf,len:[a/N,b/N]});
+  const toggle=d=>{if(d==="all"){setDiff({});return;}const next={...diff};if(next[d])delete next[d];else next[d]=true;setDiff(next);};
+  const lenTxt=(lo/10).toFixed(1)+" – "+(hi>=N?mx+"+":(hi/10).toFixed(1))+" "+uLab;
+  const dot=on=>({width:38,height:38,flexShrink:0,padding:0,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",background:on?"#fff":"rgba(255,255,255,0.78)",border:on?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:on?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:12,fontWeight:700,color:on?C.text:C.muted});
+  const h4={margin:"0 0 7px",fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",display:"flex",justifyContent:"space-between",alignItems:"center"};
+  const sec={marginBottom:14};
+  return(
+    <>
+      <style>{`@keyframes mfdrop{from{opacity:0;transform:translateY(-8px) scale(.98)}to{opacity:1;transform:none}}
+.mfr{position:absolute;left:0;top:0;width:100%;height:30px;margin:0;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}
+.mfr::-webkit-slider-runnable-track{background:none;height:30px}
+.mfr::-moz-range-track{background:none;height:30px}
+.mfr::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);margin-top:4px;cursor:pointer}
+.mfr::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);cursor:pointer}`}</style>
+      <button className="tap" onClick={()=>setOpen(!open)} aria-label="Filters" style={{position:"absolute",left:2,top:0,height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open?"none":"blur(18px)",WebkitBackdropFilter:open?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filters
+        {n>0&&<span style={{minWidth:18,height:18,borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{n}</span>}
+      </button>
+      {open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:0}}/>}
+      {open&&(
+        <div style={{position:"absolute",left:0,right:0,top:46,zIndex:2,background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:"calc(100vh - 230px)",overflowY:"auto"}}>
+          <div style={sec}>
+            <div style={h4}>Difficulty</div>
+            <div style={{display:"flex",gap:6,overflowX:"auto"}}>
+              <button className="tap" onClick={()=>toggle("all")} style={dot(keys.length===0)}>All</button>
+              {DIFFICULTIES.map(d=>(
+                <button key={d.val} className="tap" aria-label={d.label} onClick={()=>toggle(d.val)} style={dot(!!diff[d.val])}><TallDiamond color={d.color} size={15}/></button>
+              ))}
+            </div>
+          </div>
+          <div style={sec}>
+            <div style={h4}>Length<span style={{letterSpacing:0,textTransform:"none",fontSize:12,color:C.text,fontWeight:700}}>{lenTxt}</span></div>
+            <div style={{position:"relative",height:30}}>
+              <div style={{position:"absolute",left:11,right:11,top:13,height:4,borderRadius:2,background:"#E6E6E6"}}/>
+              <div style={{position:"absolute",top:13,height:4,borderRadius:2,background:C.blue,left:`calc(11px + (100% - 22px) * ${lo/N})`,width:`calc((100% - 22px) * ${(hi-lo)/N})`}}/>
+              <input className="mfr" type="range" min={0} max={N} step={1} value={lo} onChange={e=>setLen(Math.min(+e.target.value,hi),hi)} style={{zIndex:lo>N/2?3:1}}/>
+              <input className="mfr" type="range" min={0} max={N} step={1} value={hi} onChange={e=>setLen(lo,Math.max(+e.target.value,lo))} style={{zIndex:2}}/>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:10.5,color:"#9A9A98",padding:"0 2px",marginTop:-2}}>
+              {Array.from({length:mx+1},(_,i)=><span key={i}>{i===mx?mx+"+ "+uLab:i}</span>)}
+            </div>
+          </div>
+          <div style={sec}>
+            <div style={h4}>Show me</div>
+            <MfSeg value={mf.seen} onChange={v=>setMf({...mf,seen:v})} options={[{val:"all",label:"All"},{val:"new",label:"Not ridden yet"},{val:"ridden",label:"Ridden"},{val:"crown",label:"My crowns"}]}/>
+          </div>
+          <div style={{...sec,marginBottom:12}}>
+            <div style={h4}>Conditions right now</div>
+            <MfSeg value={mf.cond} onChange={v=>setMf({...mf,cond:v})} options={[{val:"any",label:"Any"},{val:"dry",label:"Dry"},{val:"notwet",label:"Dry or damp"}]}/>
+            <div style={{fontSize:11,color:"#9A9A98",marginTop:6,lineHeight:1.4}}>{mf.cond!=="any"&&cst==="loading"?"Checking the weather…":mf.cond!=="any"&&cst==="fail"?"Couldn't get the weather, so all stages are showing.":"Live weather at the start of each stage."}</div>
+          </div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:2,paddingTop:12,borderTop:`1px solid ${C.border}`}}>
+            <button className="tap" onClick={()=>{setDiff({});setMf(MF_DEFAULT);}} style={{background:"none",border:"none",padding:"6px 2px",fontSize:13,fontWeight:600,color:C.muted}}>Reset</button>
+            <button className="tap" onClick={()=>setOpen(false)} style={{background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"11px 20px",fontSize:14,fontWeight:700}}>Show {count} stage{count===1?"":"s"}</button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 let TC_ID=0;
@@ -7184,7 +7463,7 @@ function ConsistencyView({data}){
                 <div style={{textAlign:"right"}}><div style={{fontSize:19,fontWeight:800,lineHeight:1}}>{r.score}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:3}}>{r.label}</div></div>
                 {chev(open?180:0,C.mutedL)}
               </button>
-              {open&&<div style={{padding:"0 14px 14px"}}><ConsistencyRunChips res={r}/></div>}
+{open&&<div style={{padding:"0 14px 14px"}}><ConsistencyRunList res={r}/></div>}
             </div>
           );})}
         </div>
@@ -7208,7 +7487,7 @@ function ConsistencyView({data}){
       <button className="tap" onClick={()=>setHow(v=>!v)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"calc(100% - 32px)",margin:"14px 16px 0",background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px",fontSize:14,fontWeight:700,color:C.text,textAlign:"left"}}>How it works{chev(how?180:0,C.muted)}</button>
       {how&&(
         <div style={{margin:"8px 16px 0",background:C.surface,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px"}}>
-          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we take the average time of your last 5 runs and see how far each run lands from it. The closer your runs bunch together, the higher your score. If your last 3 runs each get clearly faster, that stage scores 100. A run that's over 10% slower than your usual is left out as a mistake. A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
+          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we take the average time of your last 5 runs and see how far each run lands from it. The closer your runs bunch together, the higher your score. If your last 3 runs each get clearly faster, that stage scores 100. A run that's over 10% slower than your usual is left out as a mistake. Runs are compared in the same conditions where we can, using the weather at the stage on the day you rode (dry, or damp and wet together). A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6}}>
             {[["90+","Locked in"],["75+","Solid"],["55+","Variable"],["<55","Scattered"]].map(([n,l])=>(
               <div key={l} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"8px 2px",textAlign:"center",fontSize:10.5,color:C.muted,fontWeight:500}}><div style={{fontSize:14,fontWeight:800,color:C.text,marginBottom:2}}>{n}</div>{l}</div>
@@ -7225,7 +7504,7 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
   const titles={hub:"Statistics",stages:"Stages",courses:"Courses",fastest:"Stage records",records:"Course Records",myStages:"Your Stages",myCourses:"Your Courses",consistency:"Consistency",improvement:"Improvement",fatigue:"Fatigue"};
   const [myRuns,setMyRuns]=useState(null);
-  const {wet:wetDays}=useWetDays(user);
+const runCond=useRunConditions(stages,myRuns);const wetDays=runCond.wet;
   const [consistencySort,setConsistencySort]=useState('most');
   const [showHowScored,setShowHowScored]=useState(false);
   useEffect(()=>{
@@ -7241,7 +7520,7 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
   },[myRuns]);
   const impRows=useMemo(()=>improvementRows(runsByStage,stages),[runsByStage,stages]);
   const descents=useStageDescents(runsByStage,stages);
-  const dryByStage=useMemo(()=>{if(!runsByStage)return null;const o={};Object.keys(runsByStage).forEach(id=>{o[id]=runsByStage[id].filter(r=>!wetDays.has(wetKey(r.created_at)));});return o;},[runsByStage,wetDays]);
+const dryByStage=useMemo(()=>{if(!runsByStage)return null;const o={};Object.keys(runsByStage).forEach(id=>{o[id]=runsByStage[id].filter(r=>!wetDays.has(r.created_at));});return o;},[runsByStage,wetDays]);
   const fatModel=useMemo(()=>fatigueModel(dryByStage,descents,'day'),[dryByStage,descents]);
   const consistency=useMemo(()=>{const unscored=[];
     if(!myRuns)return null;
@@ -7250,14 +7529,14 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
     const rows=[];
     Object.keys(byStage).forEach(id=>{
       const stage=stages.find(s=>String(s.id)===String(id));
-      const res=consistencyFromRuns(byStage[id],wetDays);
+const res=consistencyFromRunsC(byStage[id],runCond.kinds);
       if(!stage||!res||res.tooShort)return;if(res.notYet){unscored.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',have:res.have});return;}
       rows.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',...res});
     });
     if(rows.length===0)return{rows,unscored,overall:null};
     const overall=Math.round(rows.reduce((s,r)=>s+r.score,0)/rows.length);
     return{rows,unscored,overall};
-  },[myRuns,stages,wetDays]);
+},[myRuns,stages,runCond]);
   const myStages=useMemo(()=>stages.filter(s=>s.created_by===user.id),[stages,user.id]);
   const myCourses=useMemo(()=>courses.filter(c=>c.created_by===user.id),[courses,user.id]);
   const [creatorStats,setCreatorStats]=useState(null);
@@ -10566,10 +10845,12 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"ghost-1",
-  title:"Ghost racing",
-  sub:"Race the record live, set goal times, plus the race day update.",
+  id:"filters-1",
+  title:"Ghost racing and map filters",
+  sub:"Race the record live, filter the map, plus the race day update.",
   items:[
+    {k:"map",t:"Map filters",s:"Filter the map by difficulty, length, ridden or not, and live conditions"},
+    {k:"flag",t:"Double levels",s:"Double blue, double red and double black stages"},
     {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
     {k:"target",t:"Goal times",s:"Set a time to chase on any stage and see where it would put you"},
     {k:"flag",t:"Race day results",s:"Podium, stage positions and a share image after every race"},
@@ -10968,6 +11249,8 @@ useEffect(()=>{
   });
 },[rivalStageKey,user,refreshTick]);
 const [diffFilter,setDiffFilter]=useState({});
+const [mf,setMf]=useState(MF_DEFAULT);
+const mfCond=useStageConds(stages,mf.cond!=='any');
 const [sortMode,setSortMode]=useState('popular');
 const [stageRides,setStageRides]=useState({});
 useEffect(()=>{
@@ -11125,6 +11408,8 @@ const weekStats=weekStatsByType.all;
   const onWheel=e=>{e.preventDefault();setZoom(z=>Math.max(8,Math.min(18,z-e.deltaY*0.003)));};    const [proximityFilter,setProximityFilter]=useState("nearby");
   const diffKeys=Object.keys(diffFilter);
   const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
+const mapShown=stages.filter(s=>(diffKeys.length===0||diffFilter[s.difficulty||'blue'])&&mfMatch(s,mf,mfCond.conds,settings.units));
+  const mapVisIds=mfActiveCount({},mf)>0?mapShown.map(s=>String(s.id)):null;
   const popularStages=[...filteredStages].sort((a,b)=>(stageRides[b.id]||0)-(stageRides[a.id]||0)).filter(s=>(stageRides[s.id]||0)>0).slice(0,4);
   const [mapSearchQuery,setMapSearchQuery]=useState("");
   const mapSearchResults=mapSearchQuery.trim()?stages.filter(s=>s.name.toLowerCase().includes(mapSearchQuery.trim().toLowerCase())).slice(0,6):[];
@@ -11308,7 +11593,7 @@ if(showBikeSetup)return(
       {tab==="map"&&(
         <div style={{position:"absolute",inset:0}}>
           <div style={{position:"absolute",inset:0,cursor:"grab",touchAction:"none"}} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={onMouseUp} onMouseLeave={onMouseUp} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-              <MapboxStyleMap center={mapCenter} zoom={zoom} flyToTrigger={flyToTrigger} width={mapSize.w} height={mapSize.h} stages={stages} courses={courses} userPos={userPos} userHeading={userHeading} diffFilter={diffFilter} onStagePress={s=>pickingGroup?handlePickStage(s):setSelectedStage(s)}/>
+              <MapboxStyleMap center={mapCenter} zoom={zoom} flyToTrigger={flyToTrigger} width={mapSize.w} height={mapSize.h} stages={stages} courses={courses} userPos={userPos} userHeading={userHeading} diffFilter={diffFilter} visibleIds={mapVisIds} onStagePress={s=>pickingGroup?handlePickStage(s):setSelectedStage(s)}/>
           </div>
                        <div style={{position:"absolute",top:"calc(env(safe-area-inset-top, 0px) + 12px)",left:16,right:16,zIndex:10}}>
             <LocOffBanner style={{marginBottom:10}}/>
@@ -11348,7 +11633,7 @@ if(showBikeSetup)return(
 
           {!pickingGroup&&(
             <div style={{position:"absolute",top:"calc(env(safe-area-inset-top, 0px) + 66px)",left:16,right:16,zIndex:9}}>
-              <DifficultyChips value={diffFilter} onChange={setDiffFilter} dots frost/>
+<MapFilters diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} count={mapShown.length} units={settings.units} cst={mfCond.st}/>
             </div>
           )}
           <div style={{position:"absolute",right:16,bottom:"calc(env(safe-area-inset-bottom, 0px) + 84px)",display:"flex",flexDirection:"column",gap:6,zIndex:10}}>
