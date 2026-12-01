@@ -1560,6 +1560,145 @@ const medianOf=a=>{const v=[...a].sort((x,y)=>x-y),m=Math.floor(v.length/2);retu
 // 0% → 100, 1.5% → 90, 3% → 75, 5% → 55, 8%+ → 0. A run over 10% slower than the middle run is left out as a mistake.
 // Last 3 kept runs each 0.3 s+ faster = 100 "Getting faster". Needs 5 runs in the same conditions; stages under 30 s aren't scored.
 const CONS_RUNS=5,CONS_MIN_MS=30000;
+// ---- Run conditions: Dry / Damp / Wet for each of your runs, from the weather at the stage on the day you rode (Open-Meteo history). Saved on this device so each run is only looked up once. ----
+const RC_KEY='rivl_rc1';
+function rcLoad(){try{const o=JSON.parse(localStorage.getItem(RC_KEY)||'{}');return o&&typeof o==='object'?o:{};}catch(e){return {};}}
+function rcSave(o){try{localStorage.setItem(RC_KEY,JSON.stringify(o));}catch(e){}}
+// hourly rain, temperature and wind (mph) around the stage, from `fromMs` to `toMs`. Returns Map(hour in ms -> [rain mm, temp C, wind mph]) or null.
+function rcHourly(lat,lng,fromMs,toMs){
+  const day=864e5,now=Date.now(),iso=ms=>new Date(ms).toISOString().slice(0,10);
+  const q='latitude='+lat.toFixed(2)+'&longitude='+lng.toFixed(2)+'&hourly=precipitation,temperature_2m,wind_speed_10m&wind_speed_unit=mph&timezone=UTC';
+  const get=u=>fetch(u).then(r=>r.ok?r.json():null).catch(()=>null);
+  const jobs=[];
+  if(fromMs<now-85*day&&fromMs<=now-5*day)jobs.push(get('https://archive-api.open-meteo.com/v1/archive?'+q+'&start_date='+iso(fromMs)+'&end_date='+iso(Math.min(toMs,now-5*day))));
+  if(toMs>now-85*day)jobs.push(get('https://api.open-meteo.com/v1/forecast?'+q+'&past_days=92&forecast_days=1'));
+  return Promise.all(jobs).then(rs=>{
+    const m=new Map();
+    rs.forEach(j=>{if(!j||!j.hourly||!j.hourly.time)return;const H=j.hourly;H.time.forEach((t,i)=>{const ms=Date.parse(t+'Z');if(H.precipitation[i]==null&&m.has(ms))return;m.set(ms,[H.precipitation[i]||0,H.temperature_2m[i],H.wind_speed_10m[i]]);});});
+    return m.size?m:null;
+  });
+}
+// same Dry / Damp / Wet rule as the Trail conditions card, worked out for the hour you rode
+function rcVerdict(m,t){
+  const HR=36e5,at=Math.floor(t/HR)*HR,w=m.get(at);
+  if(!w)return null;
+  const rain=[];for(let i=-120;i<=2;i++){const v=m.get(at+i*HR);rain.push(v?v[0]:0);}
+  const temp=w[1]==null?10:w[1],wind=w[2]==null?0:w[2];
+  const {score}=trailScore(rain,120,temp,wind);
+  const near=rain.slice(118,122).reduce((a,b)=>a+b,0);
+  let v=score<0.7?"dry":score<7?"damp":"wet";
+  if(near>=1&&v==="dry")v="damp";
+  if(near>=1&&score>=5)v="wet";
+  return v;
+}
+// stages: one stage or a list of stages. runs: your runs (created_at, plus stage_id when there is more than one stage).
+// Returns {kinds: Map(created_at -> "dry"|"damp"|"wet"), wet: Set(created_at of damp or wet runs)}
+function useRunConditions(stages,runs){
+  const list=Array.isArray(stages)?stages:(stages?[stages]:[]);
+  const sig=list.map(s=>s.id+":"+(s.start?s.start.lat+","+s.start.lng:"")).join(";");
+  const [store,setStore]=useState(rcLoad);
+  const sidOf=r=>String(r.stage_id!=null?r.stage_id:(list[0]?list[0].id:""));
+  useEffect(()=>{
+    if(!runs||!runs.length)return;
+    let off=false;
+    const byId={};list.forEach(s=>{if(s&&s.start&&s.start.lat!=null&&s.start.lng!=null)byId[String(s.id)]=s;});
+    const have=rcLoad(),cells={};
+    runs.forEach(r=>{
+      const sid=sidOf(r),st=byId[sid],k=sid+"|"+r.created_at,t=Date.parse(r.created_at);
+      if(!st||have[k]||!(t>0))return;
+      const ck=st.start.lat.toFixed(1)+","+st.start.lng.toFixed(1);
+      (cells[ck]=cells[ck]||{lat:st.start.lat,lng:st.start.lng,items:[]}).items.push({k,t});
+    });
+    const cks=Object.keys(cells);
+    if(!cks.length)return;
+    (async()=>{
+      const cur=rcLoad();let dirty=false;
+      for(let i=0;i<cks.length;i+=3){
+        await Promise.all(cks.slice(i,i+3).map(async ck=>{
+          const c=cells[ck],ts=c.items.map(x=>x.t);
+          const m=await rcHourly(c.lat,c.lng,Math.min(...ts)-6*864e5,Math.max(...ts)+864e5);
+          if(!m)return;
+          c.items.forEach(x=>{const v=rcVerdict(m,x.t);if(v){cur[x.k]=v==="dry"?"d":v==="damp"?"m":"w";dirty=true;}});
+        }));
+        if(dirty){rcSave(cur);if(!off)setStore({...cur});}
+      }
+    })();
+    return()=>{off=true;};
+  },[runs,sig]);
+  return useMemo(()=>{
+    const kinds=new Map(),wet=new Set();
+    (runs||[]).forEach(r=>{
+      const v=store[sidOf(r)+"|"+r.created_at];
+      if(!v)return;
+      kinds.set(r.created_at,v==="d"?"dry":v==="m"?"damp":"wet");
+      if(v!=="d")wet.add(r.created_at);
+    });
+    return{kinds,wet};
+  },[store,runs,sig]);
+}
+// Consistency using the weather. Damp and wet runs are compared together, dry runs together. If neither group has 5 runs yet, your last 5 runs of any conditions are used ("mixed").
+function consistencyFromRunsC(runs,kinds){
+  if(!runs||runs.length===0)return null;
+  const sorted=[...runs].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  if(medianOf(sorted.map(r=>r.time_ms))<CONS_MIN_MS)return{tooShort:true};
+  const kd=r=>(kinds&&kinds.get(r.created_at))||null;
+  const isWet=r=>{const k=kd(r);return k==="damp"||k==="wet";};
+  const latestWet=isWet(sorted[sorted.length-1]);
+  const same=sorted.filter(r=>isWet(r)===latestWet),other=sorted.filter(r=>isWet(r)!==latestWet);
+  let pool,basis;
+  if(same.length>=CONS_RUNS){pool=same;basis=latestWet?"wet":"dry";}
+  else if(other.length>=CONS_RUNS){pool=other;basis=latestWet?"dry":"wet";}
+  else if(sorted.length>=CONS_RUNS){pool=sorted;basis="mixed";}
+  else return{notYet:true,have:sorted.length};
+  const lastRuns=pool.slice(-CONS_RUNS),last=lastRuns.map(r=>r.time_ms);
+  if(!lastRuns.some(r=>kd(r)))basis="any";
+  const med=medianOf(last);
+  const out=last.map(t=>t>med*1.1);
+  const kept=last.filter((t,i)=>!out[i]);
+  const mean=kept.reduce((a,b)=>a+b,0)/kept.length;
+  const avgDevMs=kept.reduce((a,t)=>a+Math.abs(t-mean),0)/kept.length;
+  const pct=avgDevMs/mean*100;
+  const m=kept.length;
+  const improving=m>=3&&kept[m-3]-kept[m-2]>=300&&kept[m-2]-kept[m-1]>=300;
+  const score=improving?100:Math.round(consistencyPctScore(pct));
+  return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,pct,mean,best:Math.min(...kept),worst:Math.max(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:kd(r),at:r.created_at})),runsUsed:m,totalRuns:runs.length,dropped:last.length-m,basis,avgGapMs:avgDevMs,avg:mean};
+}
+// The run list inside the Consistency card: newest first, with the weather condition of each run
+function ConsistencyRunList({res,foot}){
+  const n=res.runs.length,b=res.basis;
+  const intro=b==="dry"?`Your last ${n} dry runs`:b==="wet"?`Your last ${n} damp or wet runs`:b==="mixed"?`Your last ${n} runs, wet and dry mixed,`:`Your last ${n} runs`;
+  const rows=res.runs.map((x,i)=>({...x,i})).reverse();
+  const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+  return(
+    <>
+      <div style={{fontSize:12,color:C.muted,margin:"0 0 8px",lineHeight:1.4}}>{intro} against your average of {fmtRun(res.mean)}.</div>
+      <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden"}}>
+        {rows.map((x,j)=>{
+          const isBest=!x.out&&x.t===res.best,d=(x.t-res.mean)/1000,lk=x.k?TRAIL_LOOK[x.k]:null;
+          return(
+            <div key={x.i} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 12px",borderTop:j?`1px solid ${C.border}`:"none",opacity:x.out?0.7:1}}>
+              <div style={{width:46,fontSize:13,fontWeight:600,color:C.text}}>{dayOf(x.at)}</div>
+              {lk&&<span style={{display:"inline-flex",alignItems:"center",fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:999,border:`1px solid ${lk.bd}`,background:lk.bg,color:lk.c}}>{lk.l}</span>}
+              <div style={{flex:1,textAlign:"right",fontSize:14,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtRun(x.t)}</div>
+              {x.out
+                ?<span style={{minWidth:62,textAlign:"center",fontSize:12,fontWeight:600,color:"#9A9A9A",border:"1px dashed #D6D6D6",borderRadius:999,padding:"2px 8px",background:"#fff"}}>Left out</span>
+                :<span style={{minWidth:62,textAlign:"center",fontSize:12,fontWeight:700,padding:"3px 8px",borderRadius:999,background:isBest?"#EFF6FF":C.surface,color:isBest?C.blue:C.text}}>{d>=0?"+":"−"}{Math.abs(d).toFixed(1)}s{isBest?" · best":""}</span>}
+            </div>
+          );
+        })}
+      </div>
+      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
+      {b==="mixed"&&<div style={{display:"flex",gap:8,alignItems:"flex-start",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"9px 11px",marginTop:10,fontSize:11.5,color:C.muted,lineHeight:1.4}}>
+        <div style={{display:"flex",gap:3,marginTop:4}}><i style={{width:7,height:7,borderRadius:"50%",background:TRAIL_LOOK.dry.c,display:"block"}}/><i style={{width:7,height:7,borderRadius:"50%",background:TRAIL_LOOK.wet.c,display:"block"}}/></div>
+        <div>Not enough runs in the same conditions yet. Once you have 5 dry runs or 5 damp or wet runs, only those count.</div>
+      </div>}
+      {foot&&<div style={{display:"flex",gap:7,alignItems:"flex-start",marginTop:12,fontSize:11.5,color:C.muted,lineHeight:1.4}}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,marginTop:1}}><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 1 0 6 13.5a3 3 0 0 0 .5 5.5h11z"/></svg>
+        <div>Conditions come from the weather at this stage on the day you rode.</div>
+      </div>}
+    </>
+  );
+}
 function consistencyPctScore(p){const P=[[0,100],[1.5,90],[3,75],[5,55],[8,0]];if(p>=8)return 0;for(let i=1;i<P.length;i++){if(p<=P[i][0]){const a=P[i-1],b=P[i];return a[1]+(b[1]-a[1])*(p-a[0])/(b[0]-a[0]);}}return 0;}
 const fmtRun=ms=>{const s=Math.round(ms/100)/10,m=Math.floor(s/60),r=s-m*60;return m?`${m}:${r<10?"0":""}${r.toFixed(1)}`:r.toFixed(1);};
 function consistencyFromRuns(runs,wet){
@@ -1635,10 +1774,10 @@ function ConsistencyRing({score,size=54,stroke=5,fontSize=18,label,color:ringCol
     </div>
   );
 }
-function StageConsistencyCard({runs,wet,onToggleWet}){
+function StageConsistencyCard({runs,cond,wet,onToggleWet}){
   const [open,setOpen]=useState(false);
   if(!runs||runs.length===0)return null;
-  const res=consistencyFromRuns(runs,wet);
+  const res=consistencyFromRunsC(runs,cond);
   if(!res||res.tooShort||res.notYet){const left=CONS_RUNS-((res&&res.have)||0);return(
     <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,padding:"14px 16px",border:`1px solid ${C.border}`,fontSize:13,color:C.muted}}>{res&&res.tooShort?"Consistency is only scored on stages over 30 seconds":`Ride this stage ${left} more time${left===1?"":"s"} to get your consistency score`}</div>
   );}
@@ -1654,7 +1793,7 @@ function StageConsistencyCard({runs,wet,onToggleWet}){
       </button>
       {open&&(
         <div style={{padding:"0 16px 14px"}}>
-          <ConsistencyRunChips res={res}/>
+<ConsistencyRunList res={res} foot/>
           {onToggleWet&&(()=>{const days=[];[...runs].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).forEach(r=>{const k=wetKey(r.created_at);if(!days.includes(k))days.push(k);});return(<div style={{marginTop:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:6}}>Mark wet days</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{days.slice(0,6).map(k=>{const on=wet&&wet.has(k);const[yy,mm,dd]=k.split("-").map(Number);return <button key={k} className="tap" onClick={()=>onToggleWet(k)} style={{padding:"6px 10px",borderRadius:10,border:`1px solid ${on?C.blue:C.border}`,background:on?"#EFF6FF":"#fff",fontSize:12,fontWeight:600,color:on?C.blue:C.muted}}>{new Date(yy,mm-1,dd).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}{on?" · Wet":""}</button>;})}</div></div>);})()}
         </div>
       )}
@@ -2884,7 +3023,7 @@ const [rank,setRank]=useState({total:0,myPos:0});
 const [myAttempts,setMyAttempts]=useState([]);
 const [ghostPick,setGhostPick]=useState(false);
 const [goalMs,setGoalMs]=useState(null);
-const {wet:wetDays,toggle:toggleWetDay}=useWetDays(user);
+const runCond=useRunConditions(stage,myAttempts);
 const [editingName,setEditingName]=useState(false);
 const [nameVal,setNameVal]=useState(stage.name);
 const [savingName,setSavingName]=useState(false);
@@ -3005,7 +3144,7 @@ if(lbFiltered){
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
-<StageConsistencyCard runs={myAttempts} wet={wetDays} onToggleWet={toggleWetDay}/>
+<StageConsistencyCard runs={myAttempts} cond={runCond.kinds}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
 <StageImprovementCard myAttempts={myAttempts}/>
@@ -7184,7 +7323,7 @@ function ConsistencyView({data}){
                 <div style={{textAlign:"right"}}><div style={{fontSize:19,fontWeight:800,lineHeight:1}}>{r.score}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:3}}>{r.label}</div></div>
                 {chev(open?180:0,C.mutedL)}
               </button>
-              {open&&<div style={{padding:"0 14px 14px"}}><ConsistencyRunChips res={r}/></div>}
+{open&&<div style={{padding:"0 14px 14px"}}><ConsistencyRunList res={r}/></div>}
             </div>
           );})}
         </div>
@@ -7208,7 +7347,7 @@ function ConsistencyView({data}){
       <button className="tap" onClick={()=>setHow(v=>!v)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"calc(100% - 32px)",margin:"14px 16px 0",background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px",fontSize:14,fontWeight:700,color:C.text,textAlign:"left"}}>How it works{chev(how?180:0,C.muted)}</button>
       {how&&(
         <div style={{margin:"8px 16px 0",background:C.surface,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px"}}>
-          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we take the average time of your last 5 runs and see how far each run lands from it. The closer your runs bunch together, the higher your score. If your last 3 runs each get clearly faster, that stage scores 100. A run that's over 10% slower than your usual is left out as a mistake. A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
+          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we take the average time of your last 5 runs and see how far each run lands from it. The closer your runs bunch together, the higher your score. If your last 3 runs each get clearly faster, that stage scores 100. A run that's over 10% slower than your usual is left out as a mistake. Runs are compared in the same conditions where we can, using the weather at the stage on the day you rode (dry, or damp and wet together). A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6}}>
             {[["90+","Locked in"],["75+","Solid"],["55+","Variable"],["<55","Scattered"]].map(([n,l])=>(
               <div key={l} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"8px 2px",textAlign:"center",fontSize:10.5,color:C.muted,fontWeight:500}}><div style={{fontSize:14,fontWeight:800,color:C.text,marginBottom:2}}>{n}</div>{l}</div>
@@ -7225,7 +7364,7 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
   const titles={hub:"Statistics",stages:"Stages",courses:"Courses",fastest:"Stage records",records:"Course Records",myStages:"Your Stages",myCourses:"Your Courses",consistency:"Consistency",improvement:"Improvement",fatigue:"Fatigue"};
   const [myRuns,setMyRuns]=useState(null);
-  const {wet:wetDays}=useWetDays(user);
+const runCond=useRunConditions(stages,myRuns);const wetDays=runCond.wet;
   const [consistencySort,setConsistencySort]=useState('most');
   const [showHowScored,setShowHowScored]=useState(false);
   useEffect(()=>{
@@ -7241,7 +7380,7 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
   },[myRuns]);
   const impRows=useMemo(()=>improvementRows(runsByStage,stages),[runsByStage,stages]);
   const descents=useStageDescents(runsByStage,stages);
-  const dryByStage=useMemo(()=>{if(!runsByStage)return null;const o={};Object.keys(runsByStage).forEach(id=>{o[id]=runsByStage[id].filter(r=>!wetDays.has(wetKey(r.created_at)));});return o;},[runsByStage,wetDays]);
+const dryByStage=useMemo(()=>{if(!runsByStage)return null;const o={};Object.keys(runsByStage).forEach(id=>{o[id]=runsByStage[id].filter(r=>!wetDays.has(r.created_at));});return o;},[runsByStage,wetDays]);
   const fatModel=useMemo(()=>fatigueModel(dryByStage,descents,'day'),[dryByStage,descents]);
   const consistency=useMemo(()=>{const unscored=[];
     if(!myRuns)return null;
@@ -7250,14 +7389,14 @@ function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stag
     const rows=[];
     Object.keys(byStage).forEach(id=>{
       const stage=stages.find(s=>String(s.id)===String(id));
-      const res=consistencyFromRuns(byStage[id],wetDays);
+const res=consistencyFromRunsC(byStage[id],runCond.kinds);
       if(!stage||!res||res.tooShort)return;if(res.notYet){unscored.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',have:res.have});return;}
       rows.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',...res});
     });
     if(rows.length===0)return{rows,unscored,overall:null};
     const overall=Math.round(rows.reduce((s,r)=>s+r.score,0)/rows.length);
     return{rows,unscored,overall};
-  },[myRuns,stages,wetDays]);
+},[myRuns,stages,runCond]);
   const myStages=useMemo(()=>stages.filter(s=>s.created_by===user.id),[stages,user.id]);
   const myCourses=useMemo(()=>courses.filter(c=>c.created_by===user.id),[courses,user.id]);
   const [creatorStats,setCreatorStats]=useState(null);
