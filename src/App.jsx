@@ -1,7 +1,57 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { createClient } from '@supabase/supabase-js';
 import { Analytics } from "@vercel/analytics/react";
-const supabase=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY);
+// ---- Signal: is Rivl reaching its servers? (drives the "No signal" pill) ----
+var NET={ok:true,subs:new Set(),lastTap:0,saved:0};
+function setNetOk(ok){
+  if(ok){const n=Date.now();if(n-NET.saved>30000){NET.saved=n;try{localStorage.setItem('rivl_last_online',String(n));}catch(e){}}}
+  if(NET.ok===ok)return;NET.ok=ok;NET.subs.forEach(f=>f(ok));
+  if(ok)try{window.dispatchEvent(new Event('online'));}catch(e){} // existing listeners refresh stages/leaderboards and upload saved runs
+}
+function netFetch(input,init){
+  const method=String((init&&init.method)||(input&&input.method)||'GET').toUpperCase();
+  return fetch(input,init).then(r=>{setNetOk(!r.headers.get('x-rivl-offline'));return r;},err=>{
+    if(!(init&&init.signal&&init.signal.aborted)){
+      setNetOk(false);
+      if(method!=='GET'&&method!=='HEAD'&&Date.now()-NET.lastTap<4000)try{window.dispatchEvent(new Event('rivl-need-signal'));}catch(e){}
+    }
+    throw err;
+  });
+}
+if(typeof window!=='undefined'){
+  window.addEventListener('pointerdown',()=>{NET.lastTap=Date.now();},true);
+  window.addEventListener('offline',()=>setNetOk(false));
+}
+function useNet(){const [ok,setOk]=useState(NET.ok);useEffect(()=>{const f=v=>setOk(v);NET.subs.add(f);setOk(NET.ok);return()=>{NET.subs.delete(f);};},[]);return ok;}
+function savedAtText(){try{const t=Number(localStorage.getItem('rivl_last_online'));if(!t)return "";return new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}catch(e){return "";}}
+// logged-in user kept on the phone, so Rivl still opens when the sign-in can't be refreshed with no signal
+function storedAuthUser(){try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&/^sb-.*-auth-token$/.test(k)){const v=JSON.parse(localStorage.getItem(k));const u=v&&(v.user||(v.currentSession&&v.currentSession.user));if(u)return u;}}}catch(e){}return null;}
+function NetStatus({tab}){
+  const ok=useNet();
+  const [back,setBack]=useState(false);
+  const [need,setNeed]=useState(false);
+  const was=useRef(ok),needT=useRef(null);
+  useEffect(()=>{if(ok&&!was.current){setBack(true);const t=setTimeout(()=>setBack(false),3000);was.current=ok;return()=>clearTimeout(t);}was.current=ok;},[ok]);
+  useEffect(()=>{const f=()=>{setNeed(true);clearTimeout(needT.current);needT.current=setTimeout(()=>setNeed(false),3500);};window.addEventListener('rivl-need-signal',f);return()=>{window.removeEventListener('rivl-need-signal',f);clearTimeout(needT.current);};},[]);
+  useEffect(()=>{ // while there's no signal, check every 15 s if it's back
+    if(ok)return;
+    const ping=()=>fetch(import.meta.env.VITE_SUPABASE_URL+'/auth/v1/health',{headers:{apikey:import.meta.env.VITE_SUPABASE_ANON_KEY}}).then(()=>setNetOk(true)).catch(()=>{});
+    const iv=setInterval(ping,15000);return()=>clearInterval(iv);
+  },[ok]);
+  const offIc=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6"/><path d="M10.7 5.1A15 15 0 0 1 22 8.8"/><path d="M5 12.6a10 10 0 0 1 5.2-2.7"/><path d="M15.4 10.5A10 10 0 0 1 19 12.6"/><circle cx="12" cy="20" r="1"/></svg>;
+  const tick=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10"/></svg>;
+  return(<>
+    {(!ok||back)&&<div style={{position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:"calc(env(safe-area-inset-bottom, 0px) + 88px)",zIndex:55,display:"inline-flex",alignItems:"center",gap:7,background:back?"#F0FDF4":"rgba(255,255,255,0.96)",border:`1.5px solid ${back?"#BBF7D0":"#E2E2DE"}`,borderRadius:999,padding:"7px 13px",fontSize:12.5,fontWeight:700,color:back?"#15803D":C.text,boxShadow:"0 4px 14px rgba(0,0,0,0.12)",whiteSpace:"nowrap",pointerEvents:"none"}}>
+      {back?<>{tick}Back online <span style={{fontWeight:500,color:"#15803D"}}>· everything updated</span></>:<>{offIc}No signal <span style={{fontWeight:500,color:C.muted}}>· using what's saved on your phone</span></>}
+    </div>}
+    {!ok&&tab==="map"&&<div style={{position:"fixed",left:"50%",transform:"translateX(-50%)",top:"calc(env(safe-area-inset-top, 0px) + 64px)",zIndex:55,background:"rgba(255,255,255,0.92)",border:`1px solid ${C.border}`,borderRadius:12,padding:"8px 12px",fontSize:12,color:"#4A4A4A",boxShadow:"0 2px 8px rgba(0,0,0,0.08)",whiteSpace:"nowrap",pointerEvents:"none"}}>The map needs signal · your stages still show</div>}
+    {need&&<div style={{position:"fixed",left:14,right:14,bottom:"calc(env(safe-area-inset-bottom, 0px) + 132px)",zIndex:9600,background:"#1A1A1A",color:"#fff",borderRadius:16,padding:"12px 14px",display:"flex",gap:12,alignItems:"center",boxShadow:"0 8px 28px rgba(0,0,0,0.3)",pointerEvents:"none"}}>
+      <div style={{width:34,height:34,borderRadius:10,background:"rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{offIc}</div>
+      <div><div style={{fontSize:14,fontWeight:700}}>You need signal for that</div><div style={{fontSize:12.5,color:"rgba(255,255,255,0.7)"}}>Try again when you're back online. Racing still works.</div></div>
+    </div>}
+  </>);
+}
+const supabase=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY,{global:{fetch:netFetch}});
 
 const DEFAULT_CENTER={lat:53.4919264,lng:-0.3294266};
 
@@ -57,6 +107,112 @@ function stageCheckpoints(line){
   const cps=[];let j=0;
   for(let n=0;n<10;n++){const want=L*(0.05+n*0.1);while(j<line.length-2&&cum[j+1]<want)j++;const f=Math.min(1,Math.max(0,(want-cum[j])/Math.max(0.01,cum[j+1]-cum[j])));cps.push({lat:line[j].lat+(line[j+1].lat-line[j].lat)*f,lng:line[j].lng+(line[j+1].lng-line[j].lng)*f});}
   return cps;
+}
+// Stage guide: live mini map on the race screen + "Off the stage" alert
+const GUIDE_OFF_M=30;      // more than 30 m from the stage line...
+const GUIDE_OFF_MS=3000;   // ...for 3 s = off the stage
+const GUIDE_BACK_M=20;     // back within 20 m = back on
+const GUIDE_REPEAT_MS=10000; // repeat the alert every 10 s while off
+// closest point on the stage line; prefers the part of the line near where you were last (so hairpins don't jump ahead)
+function stageLineNear(line,pos,prevAlong){
+  if(!line||line.length<2)return null;
+  const kx=111320*Math.cos(pos.lat*Math.PI/180),ky=110540;
+  const segs=[];let acc=0;
+  for(let i=0;i<line.length-1;i++){
+    const a=line[i],b=line[i+1];
+    const ax=(a.lng-pos.lng)*kx,ay=(a.lat-pos.lat)*ky,bx=(b.lng-pos.lng)*kx,by=(b.lat-pos.lat)*ky;
+    const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy,len=Math.sqrt(l2);
+    const t=l2?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/l2)):0;
+    const x=ax+t*dx,y=ay+t*dy;
+    segs.push({d:Math.sqrt(x*x+y*y),along:acc+len*t,pt:{lat:a.lat+(b.lat-a.lat)*t,lng:a.lng+(b.lng-a.lng)*t}});
+    acc+=len;
+  }
+  const bestD=Math.min(...segs.map(s=>s.d));
+  const cand=segs.filter(s=>s.d<=bestD+10);
+  const pick=prevAlong==null?cand.reduce((p,s)=>s.d<p.d?s:p):cand.reduce((p,s)=>Math.abs(s.along-prevAlong)<Math.abs(p.along-prevAlong)?s:p);
+  return{...pick,total:acc};
+}
+function stageLineSlice(line,along){
+  const out=[[line[0].lng,line[0].lat]];let acc=0;
+  for(let i=1;i<line.length;i++){
+    const seg=haversine(line[i-1],line[i]);
+    if(acc+seg>=along){const f=seg?(along-acc)/seg:0;out.push([line[i-1].lng+(line[i].lng-line[i-1].lng)*f,line[i-1].lat+(line[i].lat-line[i-1].lat)*f]);return out;}
+    acc+=seg;out.push([line[i].lng,line[i].lat]);
+  }
+  return out;
+}
+let guideCtx=null;
+function unlockGuideAudio(){ // call from a tap (Arm Start Gate) so iPhone lets the alert play later
+  try{if(!guideCtx)guideCtx=new(window.AudioContext||window.webkitAudioContext)();if(guideCtx.state==="suspended")guideCtx.resume();const o=guideCtx.createOscillator(),g=guideCtx.createGain();g.gain.value=0.0001;o.connect(g);g.connect(guideCtx.destination);o.start();o.stop(guideCtx.currentTime+0.05);}catch(e){}
+  try{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(" ");u.volume=0;window.speechSynthesis.speak(u);}}catch(e){}
+}
+function guideTone(f,ms,at){
+  try{if(!guideCtx)guideCtx=new(window.AudioContext||window.webkitAudioContext)();if(guideCtx.state==="suspended")guideCtx.resume();
+    const t=guideCtx.currentTime+(at||0),o=guideCtx.createOscillator(),g=guideCtx.createGain();o.type="sine";o.frequency.value=f;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.35,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+ms/1000);
+    o.connect(g);g.connect(guideCtx.destination);o.start(t);o.stop(t+ms/1000+0.02);}catch(e){}
+}
+function guideSay(text){try{if(!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(text);u.lang="en-GB";u.rate=1.05;window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
+function guideOffAlert(){guideTone(440,160);guideTone(440,160,0.24);setTimeout(()=>guideSay("Off the stage"),520);}
+function guideBackAlert(){guideTone(1320,180);}
+function RaceGuideMap({stage,guide}){
+  const box=useRef(null),map=useRef(null),mk=useRef({}),ready=useRef(false),gRef=useRef(guide);
+  gRef.current=guide;
+  const line=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
+  const total=useMemo(()=>{let t=0;for(let i=1;i<line.length;i++)t+=haversine(line[i-1],line[i]);return t;},[stage.id]);
+  const none={type:'FeatureCollection',features:[]};
+  const draw=()=>{
+    const m=map.current,g=gRef.current,M=mk.current;if(!ready.current||!m||!M.me)return;
+    if(!g||!g.pos){M.me.getElement().style.display="none";return;}
+    M.me.setLngLat([g.pos.lng,g.pos.lat]);M.me.getElement().style.display="block";
+    if(m.getSource('g-done'))m.getSource('g-done').setData(g.along>1?{type:'Feature',geometry:{type:'LineString',coordinates:stageLineSlice(line,g.along)}}:none);
+    if(g.off){M.leave.setLngLat([g.off.at.lng,g.off.at.lat]);M.leave.getElement().style.display="block";if(m.getSource('g-off'))m.getSource('g-off').setData({type:'Feature',geometry:{type:'LineString',coordinates:[[g.pos.lng,g.pos.lat],[g.off.at.lng,g.off.at.lat]]}});}
+    else{M.leave.getElement().style.display="none";if(m.getSource('g-off'))m.getSource('g-off').setData(none);}
+    if(total>1500)m.easeTo({center:[g.pos.lng,g.pos.lat],zoom:16,duration:800}); // long stages: follow you
+  };
+  useEffect(()=>{
+    const token=import.meta.env.VITE_MAPBOX_TOKEN;if(!token)return;let dead=false;
+    import('https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js').then(()=>{
+      if(dead||!box.current)return;
+      const mb=window.mapboxgl;mb.accessToken=token;
+      const m=new mb.Map({container:box.current,style:'mapbox://styles/mapbox/outdoors-v12',center:[stage.start.lng,stage.start.lat],zoom:15,interactive:false,attributionControl:false});
+      map.current=m;
+      const dot=css=>{const el=document.createElement('div');el.style.cssText=css;return el;};
+      m.on('load',()=>{
+        const ll=line.map(c=>[c.lng,c.lat]),col=courseDiffColor(stage);
+        m.addSource('g-line',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:ll}}});
+        m.addLayer({id:'g-case',type:'line',source:'g-line',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#fff','line-width':9}});
+        m.addLayer({id:'g-line',type:'line',source:'g-line',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':col,'line-width':5}});
+        m.addSource('g-done',{type:'geojson',data:none});
+        m.addLayer({id:'g-done',type:'line',source:'g-done',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#fff','line-width':5,'line-opacity':0.55}});
+        m.addSource('g-off',{type:'geojson',data:none});
+        m.addLayer({id:'g-off',type:'line',source:'g-off',paint:{'line-color':'#DC2626','line-width':2,'line-dasharray':[2,2]}});
+        mk.current.start=new mb.Marker({element:dot(`width:16px;height:16px;border-radius:50%;background:${col};border:3px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.3);`)}).setLngLat(ll[0]).addTo(m);
+        mk.current.finish=new mb.Marker({element:dot('width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #1A1A1A;box-shadow:0 1px 3px rgba(0,0,0,0.3);')}).setLngLat(ll[ll.length-1]).addTo(m);
+        mk.current.leave=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;border:3px solid #DC2626;background:rgba(255,255,255,0.6);display:none;')}).setLngLat(ll[0]).addTo(m);
+        mk.current.me=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;background:#2563EB;border:3.5px solid #fff;box-shadow:0 0 0 12px rgba(37,99,235,0.18);display:none;')}).setLngLat(ll[0]).addTo(m);
+        const lats=line.map(c=>c.lat),lngs=line.map(c=>c.lng);
+        m.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:{top:52,bottom:24,left:28,right:28},duration:0});
+        ready.current=true;draw();
+      });
+    });
+    return()=>{dead=true;ready.current=false;mk.current={};if(map.current){map.current.remove();map.current=null;}};
+  },[stage.id]);
+  useEffect(()=>{draw();},[guide]);
+  const off=guide&&guide.off,back=guide&&guide.back&&!off;
+  const ic=d=><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+  const banner=(bg,icon,t,s)=><div style={{position:"absolute",left:10,right:10,top:10,display:"flex",alignItems:"center",gap:10,background:bg,color:"#fff",borderRadius:14,padding:"10px 12px",boxShadow:"0 4px 14px rgba(0,0,0,0.25)"}}><div style={{width:32,height:32,borderRadius:10,background:"rgba(255,255,255,0.18)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{icon}</div><div style={{minWidth:0}}><div style={{fontSize:14,fontWeight:800}}>{t}</div><div style={{fontSize:12,opacity:0.85,marginTop:1}}>{s}</div></div></div>;
+  const toGo=guide&&guide.rem!=null?formatDist(Math.max(10,Math.round(guide.rem/10)*10)):null;
+  return(<>
+    <div style={{position:"relative",margin:"0 16px",height:"min(250px, 30vh)",borderRadius:18,overflow:"hidden",border:`2px solid ${off?"#F87171":"rgba(255,255,255,0.12)"}`,background:C.mapBase,flexShrink:0}}>
+      <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
+      <div ref={box} style={{width:"100%",height:"100%"}}/>
+      {off?banner("#DC2626",ic(<><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></>),"Off the stage",`${Math.round(off.d)} m off the line · head back to the red circle`)
+      :back?banner("#16A34A",ic(<path d="M5 12l5 5 9-10"/>),"Back on the stage",toGo?`Keep going · ${toGo} to go`:"Keep going")
+      :<div style={{position:"absolute",top:10,left:10,display:"inline-flex",alignItems:"center",gap:6,background:"rgba(255,255,255,0.94)",color:C.text,borderRadius:999,padding:"6px 11px",fontSize:13,fontWeight:800,boxShadow:"0 2px 8px rgba(0,0,0,0.18)",fontVariantNumeric:"tabular-nums"}}>{toGo?<>{toGo} <span style={{fontWeight:600,color:C.muted}}>to go</span></>:<span style={{fontWeight:600,color:C.muted}}>Finding you…</span>}</div>}
+    </div>
+    {off&&<div style={{position:"fixed",inset:0,pointerEvents:"none",zIndex:101,boxShadow:"inset 0 0 0 6px rgba(220,38,38,0.85)"}}/>}
+  </>);
 }
 function stageRemainingM(line,pos){
   if(!line||line.length<2)return null;
@@ -2138,6 +2294,7 @@ function LbSeg({options,value,onChange,full}){
   );
 }
 function StageLeaderboardCard({lb,rank,user,stage,period="all",onPeriod,cat="all",onCat}){
+  const netOk=useNet();
   const [open,setOpen]=useState(false);
   const{rows:tRows}=useRivlTitles(user);
   const r=22,circ=2*Math.PI*r;
@@ -2165,6 +2322,7 @@ function StageLeaderboardCard({lb,rank,user,stage,period="all",onPeriod,cat="all
       </button>
       {open&&(
         <div style={{padding:"14px 14px 8px",borderTop:`1px solid ${C.border}`,background:"#fff"}}>
+          {!netOk&&<div style={{display:"flex",alignItems:"center",gap:6,fontSize:11.5,color:C.muted,lineHeight:1.35,marginBottom:8}}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>{savedAtText()?`Saved on your phone at ${savedAtText()}`:"Saved on your phone"} · new times show when you're back online</div>}
           {onPeriod&&<div style={{marginBottom:8}}><LbSeg full value={period} onChange={onPeriod} options={[{val:"all",label:"All time"},{val:"year",label:"Past year"},{val:"2m",label:"Past 2 months"}]}/></div>}
           <div style={{display:"flex",alignItems:"center",justifyContent:onCat?"space-between":"flex-end",marginBottom:onCat?12:10}}>
             {onCat&&<LbSeg value={cat} onChange={onCat} options={[{val:"all",label:"All"},{val:"men",label:"Men"},{val:"women",label:"Women"}]}/>}
@@ -2320,6 +2478,166 @@ function StageSpeedCard({stage,user,defaultOpen=false}){
 }
 
 // Slim row: distance (along the stage line), descent, gradient (steepest 50 m).
+// ---- Trail conditions: live weather for the stage's start (Open-Meteo, Met Office UK model) ----
+function wxFetch(stage,units){
+  const p=new URLSearchParams({latitude:stage.start.lat.toFixed(4),longitude:stage.start.lng.toFixed(4),hourly:'precipitation',current:'temperature_2m,wind_speed_10m,precipitation,weather_code',daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,sunset',past_days:'3',forecast_days:'7',timezone:'auto',wind_speed_unit:units==="imperial"?'mph':'kmh'});
+  const get=m=>fetch('https://api.open-meteo.com/v1/forecast?'+p.toString()+(m?'&models='+m:'')).then(r=>r.ok?r.json():Promise.reject(new Error('wx '+r.status)));
+  const ok=j=>j&&j.hourly&&j.hourly.precipitation&&j.hourly.precipitation.some(v=>v!=null)&&j.daily&&j.daily.weather_code&&j.daily.weather_code.some(v=>v!=null);
+  return get('ukmo_seamless').then(j=>ok(j)?j:get('')).catch(()=>get(''));
+}
+function wxKind(code){ // WMO weather codes -> icon + words
+  const c=code==null?3:code;
+  if(c===0)return{k:"sun",t:"Sunny"};if(c<=2)return{k:"part",t:"Sunny spells"};if(c===3)return{k:"cloud",t:"Cloudy"};
+  if(c===45||c===48)return{k:"fog",t:"Fog"};if(c>=51&&c<=57)return{k:"rain",t:"Drizzle"};
+  if(c===61)return{k:"rain",t:"Light rain"};if(c>=62&&c<=64)return{k:"rain",t:"Rain"};if(c>=65&&c<=67)return{k:"rain",t:"Heavy rain"};
+  if(c>=71&&c<=77)return{k:"snow",t:"Snow"};if(c>=80&&c<=82)return{k:"showers",t:"Showers"};if(c===85||c===86)return{k:"snow",t:"Snow showers"};
+  if(c>=95)return{k:"storm",t:"Thunderstorms"};return{k:"cloud",t:"Cloudy"};
+}
+function WxIcon({k,size=30}){
+  const sun=<><circle cx="12" cy="12" r="4.6" fill="#F5A524"/><g stroke="#F5A524" strokeWidth="1.9" strokeLinecap="round"><path d="M12 2.2v2.2M12 19.6v2.2M2.2 12h2.2M19.6 12h2.2M5.1 5.1l1.5 1.5M17.4 17.4l1.5 1.5M5.1 18.9l1.5-1.5M17.4 6.6l1.5-1.5"/></g></>;
+  const cloud=<path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z" fill="#C3C7CE"/>;
+  const drops=<g stroke="#3B82F6" strokeWidth="1.8" strokeLinecap="round"><path d="M8.5 20.5l-.8 2"/><path d="M12.5 20.5l-.8 2"/><path d="M16.5 20.5l-.8 2"/></g>;
+  const flakes=<g fill="#93C5FD"><circle cx="8" cy="21.3" r="1.1"/><circle cx="12" cy="22" r="1.1"/><circle cx="16" cy="21.3" r="1.1"/></g>;
+  const inner=k==="sun"?sun
+    :k==="part"?<><g transform="translate(5 -3) scale(.62)">{sun}</g><g transform="translate(0 -1)">{cloud}</g></>
+    :k==="cloud"?<g transform="translate(0 -1)">{cloud}</g>
+    :k==="fog"?<><g transform="translate(0 -4)">{cloud}</g><g stroke="#B8BCC4" strokeWidth="1.8" strokeLinecap="round"><path d="M5 18.5h14"/><path d="M7 21.5h10"/></g></>
+    :k==="showers"?<><g transform="translate(5 -3) scale(.62)">{sun}</g><g transform="translate(0 -3)">{cloud}</g>{drops}</>
+    :k==="snow"?<><g transform="translate(0 -3)">{cloud}</g>{flakes}</>
+    :k==="storm"?<><g transform="translate(0 -3)">{cloud}</g><path d="M12.6 16.2l-2.4 3.6h2.2l-1.2 3.2 3.4-4.4h-2.3l1.3-2.4z" fill="#F5A524"/></>
+    :<><g transform="translate(0 -3)">{cloud}</g>{drops}</>;
+  return <svg width={size} height={size} viewBox="0 0 24 24" style={{flexShrink:0}}>{inner}</svg>;
+}
+const TRAIL_LOOK={dry:{l:"Dry",c:"#15803D",bg:"#F0FDF4",bd:"#BBF7D0",i:0},damp:{l:"Damp",c:"#CA8A04",bg:"#FEFCE8",bd:"#FDE68A",i:1},wet:{l:"Wet",c:"#DC2626",bg:"#FEF2F2",bd:"#FECACA",i:2}};
+// how wet the ground is at hour index `at`: recent rain counts more, cold still air dries slower
+function trailScore(rain,at,temp,windMph){
+  let hl=30;if(temp>=12)hl*=0.7;else if(temp<8)hl*=1.25;if(windMph>=12)hl*=0.8;
+  let score=0,last=null,r48=0;
+  for(let i=at-1,age=0;i>=0&&age<120;i--,age++){score+=rain[i]*Math.pow(0.5,age/hl);if(age<48)r48+=rain[i];if(last===null&&rain[i]>=0.2)last=age;}
+  return{score,last,r48};
+}
+function trailDays(j){
+  const H=j.hourly,Dy=j.daily,rain=H.precipitation.map(v=>v||0);
+  const kmh=j.current_units&&j.current_units.wind_speed_10m==="km/h";
+  const toMph=w=>kmh?w/1.609:w;
+  const nowT=Date.parse(j.current.time)||Date.now();
+  let nowI=H.time.findIndex(x=>Date.parse(x)>nowT);if(nowI<0)nowI=rain.length;nowI=Math.max(1,nowI);
+  const today=j.current.time.slice(0,10);
+  const mm=x=>x<1?x.toFixed(1):String(Math.round(x));
+  const hourIdx=(day,h)=>H.time.indexOf(`${day}T${String(h).padStart(2,"0")}:00`);
+  const out=[];
+  Dy.time.forEach((day,di)=>{
+    if(day<today)return;
+    const isToday=day===today;
+    const temp=isToday?j.current.temperature_2m:Dy.temperature_2m_max[di];
+    const windMph=toMph(isToday?j.current.wind_speed_10m:(Dy.wind_speed_10m_max[di]||0));
+    const at=isToday?nowI:Math.max(1,hourIdx(day,12));
+    const {score,last,r48}=trailScore(rain,at,temp,windMph);
+    const s0=hourIdx(day,0),dayRain=s0>=0?rain.slice(s0,s0+24):[];
+    const dayTot=Dy.precipitation_sum[di]!=null?Dy.precipitation_sum[di]:dayRain.reduce((a,v)=>a+v,0);
+    const morning=s0>=0?rain.slice(s0+6,s0+12).reduce((a,v)=>a+v,0):0,afternoon=s0>=0?rain.slice(s0+12,s0+20).reduce((a,v)=>a+v,0):0;
+    const next12=rain.slice(nowI,nowI+12).reduce((a,v)=>a+v,0);
+    const rainingNow=isToday?(j.current.precipitation||0)>=0.3:rain.slice(Math.max(0,at-2),at+2).reduce((a,v)=>a+v,0)>=1;
+    let v=score<0.7?"dry":score<7?"damp":"wet";
+    if(rainingNow&&v==="dry")v="damp";
+    if(rainingNow&&score>=5)v="wet";
+    const goEarly=morning<0.3&&afternoon>=1?" Go early for the driest runs.":"";
+    let why;
+    if(isToday){
+      why=v==="dry"?`No rain ${last===null||last>=48?`for ${last===null?"5+":Math.floor(last/24)} days`:`for ${last} hours`}${next12>=0.5?`, but ${mm(next12)} mm is due in the next 12 hours`:" and none due"}. Expect fast, dry trails.`
+        :v==="damp"?(rainingNow?`${mm(r48)} mm in the last 48 hours and it's raining now. Expect damp corners and slippy roots.`
+          :last!==null&&last>=12&&next12<0.5?`${mm(r48)} mm in the last 48 hours, dry for ${last} hours${windMph>=12?" with a breeze":""}, so it's drying out. Roots and rocks may still be greasy.`
+          :`${mm(r48)} mm in the last 48 hours${temp<8&&windMph<10?" and cool, still air, so it's drying slowly":""}. Expect damp corners and slippy roots.`)
+        :`${mm(r48)} mm of rain in the last 48 hours${next12>=1?`, and ${mm(next12)} mm more due in the next 12 hours`:""}. Expect mud and standing water; you might not beat your best today.`;
+    }else{
+      why=v==="dry"?(dayTot<0.2?"Dry all day and the ground should have dried out. A good day to chase a time.":`Only ${mm(dayTot)} mm due and the ground should be dry. A good day to chase a time.`)+goEarly
+        :v==="damp"?(dayTot>=0.5?`${mm(dayTot)} mm of rain due. Expect damp corners and slippy roots.${goEarly}`:`Dry, but the ground will still be soft from earlier rain, so it's drying out. Roots will be greasy.`)
+        :`${mm(dayTot)} mm of rain due${r48>=5?" on top of already wet ground":""}. Expect mud and standing water.${goEarly}`;
+    }
+    const kind=wxKind(isToday&&j.current.weather_code!=null?j.current.weather_code:Dy.weather_code[di]);
+    out.push({day,isToday,label:isToday?"Today":new Date(day+"T12:00:00").toLocaleDateString('en-GB',{weekday:'short'}),v,why,kind,
+      t:Math.round(isToday?j.current.temperature_2m:Dy.temperature_2m_max[di]),hi:Math.round(Dy.temperature_2m_max[di]),lo:Math.round(Dy.temperature_2m_min[di]),
+      rain:dayTot,wind:Math.round(isToday?j.current.wind_speed_10m:(Dy.wind_speed_10m_max[di]||0)),sunset:Dy.sunset&&Dy.sunset[di]?Dy.sunset[di].slice(11,16):null,dayRain});
+  });
+  const h12=t=>{const h=new Date(Date.parse(t)).getHours();return h===0?"12am":h<12?`${h}am`:h===12?"12pm":`${h-12}pm`;};
+  const lab=(arr,start)=>arr.map((_,i)=>i%6===0&&H.time[start+i]?h12(H.time[start+i]):"");
+  const last24=rain.slice(Math.max(0,nowI-24),nowI),next24=rain.slice(nowI,nowI+24);
+  return{days:out,last24,last24Labels:lab(last24,Math.max(0,nowI-24)),next24,next24Labels:lab(next24,nowI).map((l,i)=>i===0?"now":l),windUnit:kmh?"km/h":"mph"};
+}
+function StageConditionsCard({stage,units}){
+  const key='rivl_wx2_'+stage.id+'_'+(units==="imperial"?'i':'m');
+  const [wx,setWx]=useState(null);
+  const [err,setErr]=useState(false);
+  const [sel,setSel]=useState(0);
+  const [rt,setRt]=useState("next");
+  useEffect(()=>{
+    let off=false;setErr(false);setSel(0);
+    let cached=null;try{cached=JSON.parse(localStorage.getItem(key)||'null');}catch(e){}
+    setWx(cached&&cached.j?cached:null);
+    if(cached&&cached.j&&Date.now()-cached.at<30*60*1000)return; // fresh enough (weather updates hourly)
+    wxFetch(stage,units).then(j=>{if(off)return;const o={j,at:Date.now()};setWx(o);try{localStorage.setItem(key,JSON.stringify(o));}catch(e){}}).catch(()=>{if(!off)setErr(true);});
+    return()=>{off=true;};
+  },[stage.id,units]);
+  let T=null;try{T=wx?trailDays(wx.j):null;}catch(e){T=null;}
+  const updated=wx?new Date(wx.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):"";
+  const card={margin:"16px 16px 0",background:C.surface,borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden"};
+  if(!T||!T.days.length)return(
+    <div style={{...card,display:"flex",alignItems:"center",gap:16,padding:"18px 16px"}}>
+      <div style={{width:56,height:56,borderRadius:16,background:"#fff",border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><WxIcon k="cloud" size={30}/></div>
+      <div><div style={{fontSize:16,fontWeight:700,color:C.text}}>Trail conditions</div><div style={{fontSize:13,color:C.muted,marginTop:2}}>{err?"Weather unavailable right now":"Checking the weather…"}</div></div>
+    </div>
+  );
+  const d=T.days[Math.min(sel,T.days.length-1)],look=TRAIL_LOOK[d.v];
+  const segCols=[TRAIL_LOOK.dry.c,TRAIL_LOOK.damp.c,TRAIL_LOOK.wet.c];
+  const arr=d.isToday?(rt==="last"?T.last24:T.next24):d.dayRain;
+  const labels=d.isToday?(rt==="last"?T.last24Labels:T.next24Labels):["12am","","","","","","6am","","","","","","12pm","","","","","","6pm","","","","",""];
+  const tot=arr.reduce((a,v)=>a+v,0),max=Math.max(1,...arr);
+  const line={borderTop:"1px solid #EFEFEC",background:"#fff"};
+  const mm=x=>x<1?x.toFixed(1):String(Math.round(x));
+  return(
+    <div style={card}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"16px 16px 12px"}}>
+        <div style={{fontSize:16,fontWeight:700,color:C.text}}>Trail conditions</div>
+        <div style={{fontSize:11.5,color:"#9A9A98"}}>Updated {updated}</div>
+      </div>
+      <div style={{display:"flex",gap:6,overflowX:"auto",padding:"0 12px 14px",scrollbarWidth:"none"}}>
+        {T.days.map((x,i)=><button key={x.day} className="tap" onClick={()=>setSel(i)} style={{flex:"0 0 auto",width:62,borderRadius:14,padding:"9px 0 8px",display:"flex",flexDirection:"column",alignItems:"center",gap:5,border:`1.5px solid ${i===sel?C.text:"transparent"}`,background:i===sel?"#fff":"transparent",boxShadow:i===sel?"0 2px 8px rgba(0,0,0,0.06)":"none"}}>
+          <span style={{fontSize:12.5,fontWeight:700,color:C.text}}>{x.label}</span>
+          <WxIcon k={x.kind.k} size={30}/>
+          <span style={{fontSize:12,fontWeight:700,color:C.text}}>{x.hi}° <span style={{color:"#9A9A98",fontWeight:500}}>{x.lo}°</span></span>
+          <span style={{width:22,height:4,borderRadius:2,background:TRAIL_LOOK[x.v].c}}/>
+        </button>)}
+      </div>
+      <div style={{borderTop:`1px solid ${C.border}`,background:"#fff",padding:"16px 16px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          <div style={{fontSize:18,fontWeight:800,borderRadius:12,padding:"6px 14px",border:`1px solid ${look.bd}`,background:look.bg,color:look.c,flexShrink:0}}>{look.l}</div>
+          <div style={{flex:1,minWidth:0,fontSize:12.5,lineHeight:1.4,color:"#4A4A4A"}}>{d.why}</div>
+        </div>
+        <div style={{display:"flex",gap:3,marginTop:14}}>{[0,1,2].map(i=><div key={i} style={{flex:1,height:6,borderRadius:3,background:i<=look.i?segCols[i]:"#ECECEA",opacity:i<look.i?0.35:1}}/>)}</div>
+        <div style={{display:"flex",marginTop:5}}>{["Dry","Damp","Wet"].map((x,i)=><span key={x} style={{flex:1,fontSize:9.5,fontWeight:i===look.i?800:600,color:i===look.i?C.text:"#9A9A98",textAlign:i===0?"left":i===2?"right":"center"}}>{x}</span>)}</div>
+      </div>
+      <div style={{...line,display:"flex",alignItems:"center",gap:12,padding:"12px 16px"}}>
+        <WxIcon k={d.kind.k} size={34}/>
+        <div style={{flex:1,minWidth:0}}><div style={{fontSize:14,fontWeight:700,color:C.text}}>{d.kind.t}</div><div style={{fontSize:12,color:C.muted}}>Low {d.lo}° · High {d.hi}°</div></div>
+        <div style={{fontSize:30,fontWeight:800,letterSpacing:-1,color:C.text}}>{d.t}°</div>
+      </div>
+      <div style={{...line,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+        {[[<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.7s6 6.6 6 11.3a6 6 0 0 1-12 0c0-4.7 6-11.3 6-11.3z"/></svg>,`${mm(d.rain)} mm`,"rain"],
+          [<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round"><path d="M3 8h11a3 3 0 1 0-3-3"/><path d="M3 12h15a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg>,`${d.wind} ${T.windUnit}`,""],
+          [<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>,d.sunset||"—","dark"]].map(([ic,v,s],i)=>
+          <div key={i} style={{padding:"10px 6px",display:"flex",alignItems:"center",justifyContent:"center",gap:6,fontSize:12.5,fontWeight:700,color:C.text,borderLeft:i?"1px solid #EFEFEC":"none"}}>{ic}{v}{s&&<span style={{fontWeight:500,color:C.muted,fontSize:11.5}}>{s}</span>}</div>)}
+      </div>
+      <div style={{...line,padding:"12px 14px"}}>
+        {d.isToday
+          ?<div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}><div style={{flex:1}}><LbSeg full value={rt} onChange={setRt} options={[{val:"last",label:"Last 24h"},{val:"next",label:"Next 24h"}]}/></div><div style={{fontSize:13,fontWeight:800,color:C.text,whiteSpace:"nowrap"}}>{tot.toFixed(1)} mm</div></div>
+          :<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Rain on {d.label}, by hour</div><div style={{fontSize:13,fontWeight:800,color:C.text}}>{tot.toFixed(1)} mm</div></div>}
+        <div style={{display:"flex",alignItems:"flex-end",gap:2,height:56}}>{arr.map((v,i)=><div key={i} style={{flex:1,height:Math.max(3,Math.round(v/max*56)),background:v<0.05?"#E6E6E6":"#60A5FA",borderRadius:"3px 3px 0 0"}}/>)}</div>
+        <div style={{display:"flex",gap:2,marginTop:4}}>{labels.map((l,i)=><div key={i} style={{flex:1,fontSize:9.5,color:"#9A9A98",whiteSpace:"nowrap",overflow:"visible"}}>{l}</div>)}</div>
+      </div>
+      <div style={{...line,display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#9A9A98",padding:"10px 14px 12px"}}><span>For this stage's start</span><span>Weather: Open-Meteo · Met Office</span></div>
+    </div>
+  );
+}
 function StageInfoRow({stage,units,heightUnit}){
   const [descFt,setDescFt]=useState(undefined); // undefined = loading, null = unavailable
   const [steep,setSteep]=useState(undefined);
@@ -2478,6 +2796,7 @@ if(lbFiltered){
     
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
+            <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
 <StageConsistencyCard runs={myAttempts} wet={wetDays} onToggleWet={toggleWetDay}/>
@@ -7641,12 +7960,12 @@ function CourseStagesMap({courseStages,height=170}){
       const el=document.createElement('div');
       el.style.cssText='width:24px;height:24px;border-radius:50%;background:#2563EB;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;font-family:Inter,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.3);';
       el.textContent=String(i+1);
-      map.current.setPaintProperty(id,'line-color',courseDiffColor(stage));const marker=new window.mapboxgl.Marker({element:coursePinEl(i+1,!!stage.time),anchor:'bottom'}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
+      map.current.setPaintProperty(id,'line-color',courseDiffColor(stage));const marker=new window.mapboxgl.Marker({element:coursePinEl(i+1,false),anchor:'bottom'}).setLngLat([stage.start.lng,stage.start.lat]).addTo(map.current);
       markersRef.current.push(marker);
     });
     if(boundsPoints.length>0){
       const lats=boundsPoints.map(p=>p[1]),lngs=boundsPoints.map(p=>p[0]);
-      map.current.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:40,duration:400});
+      map.current.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:{top:64,bottom:30,left:40,right:40},duration:400});
     }
   };
 
@@ -8457,6 +8776,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const prevGpsRef=useRef(null);
   const handRef=useRef(null); // "Finish here": saves the run, only set when it's allowed
   const [hand,setHand]=useState(null); // {ok,msg,ms} for the Finish here button
+  const [guide,setGuide]=useState(null); // stage guide: where you are on the stage line, off the stage or not
   const [handAsk,setHandAsk]=useState(null); // time shown in the "Save this run?" sheet
   const traceRef=useRef([]);
     const [introDist,setIntroDist]=useState(null);
@@ -8578,7 +8898,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
 useEffect(()=>{if(!armed||phase==="split"||phase==="done"||phase==="modeIntro")setTouchLocked(false);},[armed,phase]);
 const armCheckRef=useRef(false);
 const tryArm=()=>{
-  const go=()=>{setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
+  const go=()=>{unlockGuideAudio();setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
   if(armCheckRef.current)return;
   if(!navigator.geolocation||!currentStage||!currentStage.start){go();return;}
   armCheckRef.current=true;
@@ -8620,10 +8940,25 @@ if(saveTime&&!isPractice){
   const gate=currentStage.finish;
   const line=currentStage.line_coords||currentStage.lineCoords||null;
   const tracker=makeGateTracker(gate,FINISH_GATE_RADIUS,lineDirAt(line,gate));
+  setGuide(null);
   let prev=null,near=null,done=false,id=null;
   const gs={fixes:0,rough:0,junk:0,closest:null,lastTs:null};
   let lastMoveTs=Date.now(),nearMv=null; // last time you were moving, and your closest moving point to the finish
   const cps=stageCheckpoints(line);let cpNext=0,cpHit=0,hNear=null; // Finish here: checkpoints passed in order + closest moving point within 60 m
+  let gAlong=null,gOnPt=null,gOffSince=null,gOff=null,gLastAlert=0,gBackUntil=0; // stage guide
+  const guideStep=loc=>{
+    const n=stageLineNear(line,loc,gAlong);
+    if(!n){setGuide({pos:{lat:loc.lat,lng:loc.lng},along:0,rem:haversine(loc,gate),off:null,back:false});return;}
+    const now=Date.now();
+    if(!gOff){
+      if(n.d>GUIDE_OFF_M){if(gOffSince===null)gOffSince=now;if(now-gOffSince>=GUIDE_OFF_MS){gOff={at:gOnPt||n.pt};gLastAlert=now;guideOffAlert();logEvent(user?.id,"guide_off","Off the stage",currentStage?.id,{d:Math.round(n.d)});}}
+      else gOffSince=null;
+    }else if(n.d<=GUIDE_BACK_M){gOff=null;gOffSince=null;gBackUntil=now+3000;guideBackAlert();}
+    else if(now-gLastAlert>=GUIDE_REPEAT_MS){gLastAlert=now;guideOffAlert();}
+    if(n.d<=GUIDE_OFF_M){gAlong=n.along;gOnPt=n.pt;}
+    const al=gAlong===null?0:gAlong;
+    setGuide({pos:{lat:loc.lat,lng:loc.lng},along:al,rem:Math.max(0,n.total-al),off:gOff?{d:n.d,at:gOff.at}:null,back:now<gBackUntil});
+  };
   const handState=()=>{
     if(done)return;
     const lf=prevGpsRef.current;
@@ -8686,6 +9021,7 @@ if(saveTime&&!isPractice){
     }
     
     prev=loc;prevGpsRef.current=loc;
+    guideStep(loc);
     if(mvN){lastMoveTs=loc.ts;if(c.d<=FINISH_STOP_M&&c.ts-startTimeRef.current>=FINISH_MIN_MS){const remS=stageRemainingM(line,loc);if((remS===null||remS<=FINISH_END_M)&&(!nearMv||(!nearMv.left&&c.d<nearMv.d)))nearMv={d:c.d,ts:c.ts};}if(nearMv&&!nearMv.left&&haversine(loc,gate)>nearMv.d+10)nearMv.left=true;} // first pass only: riding back towards the pin later can't move your time
     if(near&&haversine(loc,gate)>=near.d+FINISH_LEAVE_M)finish(near.ts,"safety_net",{closest_m:Math.round(near.d)});
     handState();
@@ -8981,13 +9317,14 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
           </div>
           <div style={{display:"flex",gap:6}}>{courseStages.map((_,i)=><div key={i} style={{width:8,height:8,borderRadius:"50%",background:i<stageIndex?"#16A34A":i===stageIndex?"white":"rgba(255,255,255,0.2)"}}/>)}</div>
         </div>
+        <RaceGuideMap stage={currentStage} guide={guide}/>
         <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
           {isPractice&&<div style={{fontSize:12,color:"rgba(255,255,255,0.5)",marginBottom:8,fontWeight:600}}>NOT TIMED — JUST RIDE</div>}
-          <div style={{fontSize:11,fontWeight:600,color:"rgba(255,255,255,0.4)",letterSpacing:3,marginBottom:16}}>{isPractice?"PRACTICE TIME":"ELAPSED"}</div>
-          <div style={{fontSize:72,fontWeight:800,color:isPractice?"rgba(255,255,255,0.5)":"white",fontVariantNumeric:"tabular-nums",letterSpacing:-2}}>{formatTime(timerMs)}</div>
+          <div style={{fontSize:11,fontWeight:600,color:"rgba(255,255,255,0.4)",letterSpacing:3,marginBottom:10}}>{isPractice?"PRACTICE TIME":"ELAPSED"}</div>
+          <div style={{fontSize:60,fontWeight:800,color:isPractice?"rgba(255,255,255,0.5)":"white",fontVariantNumeric:"tabular-nums",letterSpacing:-2}}>{formatTime(timerMs)}</div>
           {isMashup&&bestPerStage[currentStage.id]&&<div style={{marginTop:16,fontSize:13,color:"rgba(255,255,255,0.5)"}}>Best: {formatTime(bestPerStage[currentStage.id])}</div>}
           {!isPractice&&splits.length>0&&<div style={{marginTop:8,fontSize:13,color:"rgba(255,255,255,0.4)"}}>Running total: {formatTime(splits.reduce((a,s)=>a+s.time,0)+timerMs)}</div>}
-          <div style={{marginTop:32,display:"flex",alignItems:"center",gap:8}}>
+          <div style={{marginTop:14,display:"flex",alignItems:"center",gap:8}}>
             <div style={{width:10,height:10,borderRadius:"50%",background:C.red,animation:isPractice?"none":"recPulse 1.5s infinite"}}/>
             <div style={{fontSize:13,color:"rgba(255,255,255,0.5)",fontWeight:500}}>{isPractice?"PRACTICE":"TIMING ACTIVE"}</div>
           </div>
@@ -9155,7 +9492,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
     <div className="tap" onClick={()=>onOpen&&onOpen(course)} style={{background:"white",border:`1px solid ${C.border}`,borderRadius:16,overflow:"hidden",marginBottom:12,boxShadow:"0 1px 4px rgba(0,0,0,0.06)",cursor:"pointer"}}>
       {cs.length>0&&<div style={{position:"relative",aspectRatio:"12 / 5",background:C.mapPark,borderBottom:`1px solid ${C.border}`}}>
         {url&&<img src={url} alt="" style={{width:"100%",height:"100%",display:"block",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>}
-        <RecapMapOverlay recap={recap} w={480} h={200} pinColor={allDone?"#15803D":null}/>
+        <RecapMapOverlay recap={recap} w={480} h={200} pinColor={null}/>
       </div>}
       <div style={{padding:"13px 14px 14px"}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
@@ -9265,7 +9602,7 @@ function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDel
                   </div>
                 </div>}
                 <div className="tap" onClick={()=>onOpenStage(s)} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,cursor:"pointer"}}>
-                  <div style={{width:24,height:24,borderRadius:"50%",background:s.time?C.green:C.mutedL,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
+                  <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:s.time?C.blue:C.mutedL,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(s)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{s.name}</div></div>
                     <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{formatDist(stageLengthM(s))}{r&&!s.cr?` · Record ${formatTime(r.time)}`:""}</div>
@@ -10288,8 +10625,9 @@ useEffect(()=>{
   
   useEffect(()=>{const el=containerRef.current;if(!el)return;const ro=new ResizeObserver(e=>setMapSize({w:e[0].contentRect.width,h:e[0].contentRect.height}));ro.observe(el);setMapSize({w:el.clientWidth,h:el.clientHeight});return()=>ro.disconnect();},[]);
   useEffect(()=>{
-  supabase.auth.getSession().then(({data:{session}})=>setUser(session?.user??null));
-  const {data:{subscription}}=supabase.auth.onAuthStateChange((ev,session)=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);setUser(session?.user??null);});
+  supabase.auth.getSession().then(({data:{session}})=>setUser(session?.user??storedAuthUser())).catch(()=>setUser(storedAuthUser()));
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{}); // lets Rivl open with no signal
+  const {data:{subscription}}=supabase.auth.onAuthStateChange((ev,session)=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);setUser(session?.user??(ev==="SIGNED_OUT"?null:storedAuthUser()));});
   return()=>subscription.unsubscribe();
 },[]);
 useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.eq.public,created_by.eq.${user.id}`).then(async({data})=>{if(!data)return;const{data:times}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id);const bests={};if(times)times.forEach(t=>{if(!bests[t.stage_id]||t.time_ms<bests[t.stage_id])bests[t.stage_id]=t.time_ms;});setStages(prev=>{const prevCrById={};prev.forEach(s=>{prevCrById[s.id]=s.cr;});return data.map(s=>({id:s.id,name:s.name,note:s.note||'',privacy:s.privacy,difficulty:s.difficulty||'blue',built_by:s.built_by||null,created_by:s.created_by,start:{lat:s.start_lat,lng:s.start_lng},finish:{lat:s.finish_lat,lng:s.finish_lng},line_coords:s.line_coords||null,time:bests[s.id]||null,cr:prevCrById[s.id]||false}));});});},[user,refreshTick]);
@@ -10947,6 +11285,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
+      <NetStatus tab={tab}/>
         {/* Tab bar */}
       <div style={{position:"fixed",bottom:"calc(env(safe-area-inset-bottom, 0px) + 16px)",left:24,right:24,visibility:coursePageId&&tab==="stages"?"hidden":"visible",background:"rgba(255,255,255,0.08)",WebkitBackdropFilter:"blur(10px) saturate(1.8)",backdropFilter:"blur(10px) saturate(1.8)",border:"1px solid rgba(255,255,255,0.5)",borderRadius:22,boxShadow:"0 6px 22px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.05)",display:"flex",alignItems:"center",padding:"6px 4px 5px",zIndex:50}}>
         {TABS.map(t=>{
