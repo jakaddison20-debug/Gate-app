@@ -3521,9 +3521,11 @@ function MfSeg({options,value,onChange}){
     </div>
   );
 }
-function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
+function MapFilters({diff,setDiff,mf,setMf,count,units,cst,inline}){
   const [open,setOpen]=useState(false);
-  const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+const keys=Object.keys(diff),n=mfActiveCount(diff,mf);
+  const [pos,setPos]=useState(null);const btnRef=useRef(null);
+  const toggleOpen=()=>{if(inline&&!open&&btnRef.current)setPos(btnRef.current.getBoundingClientRect().bottom+8);setOpen(!open);};
   const imp=units==="imperial",mx=mfLenMax(units),N=mx*10,uLab=imp?"mi":"km";
   const lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
   const setLen=(a,b)=>setMf({...mf,len:[a/N,b/N]});
@@ -3540,13 +3542,13 @@ function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
 .mfr::-moz-range-track{background:none;height:30px}
 .mfr::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);margin-top:4px;cursor:pointer}
 .mfr::-moz-range-thumb{pointer-events:auto;width:22px;height:22px;border-radius:50%;background:#fff;border:none;box-shadow:0 1px 4px rgba(0,0,0,.3);cursor:pointer}`}</style>
-      <button className="tap" onClick={()=>setOpen(!open)} aria-label="Filters" style={{position:"absolute",left:2,top:0,height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open?"none":"blur(18px)",WebkitBackdropFilter:open?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
+<button className="tap" ref={btnRef} onClick={toggleOpen} aria-label="Filters" style={{...(inline?{position:"relative",flexShrink:0}:{position:"absolute",left:2,top:0}),height:38,display:"flex",alignItems:"center",gap:7,padding:"0 14px 0 12px",borderRadius:19,background:open||inline?"#fff":"rgba(255,255,255,0.78)",backdropFilter:open||inline?"none":"blur(18px)",WebkitBackdropFilter:open||inline?"none":"blur(18px)",border:open?`1.5px solid ${C.text}`:inline?"1px solid #E4E4E1":"1px solid rgba(0,0,0,0.1)",boxShadow:open?"0 2px 8px rgba(0,0,0,0.16)":inline?"none":"0 2px 8px rgba(0,0,0,0.1)",fontSize:13,fontWeight:700,color:open?C.text:C.muted,zIndex:2}}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filters
         {n>0&&<span style={{minWidth:18,height:18,borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px"}}>{n}</span>}
       </button>
-      {open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:0}}/>}
+{open&&<div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:inline?59:0}}/>}
       {open&&(
-        <div style={{position:"absolute",left:0,right:0,top:46,zIndex:2,background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:"calc(100vh - 230px)",overflowY:"auto"}}>
+        <div style={{...(inline?{position:"fixed",left:16,right:16,top:pos==null?150:pos,zIndex:60}:{position:"absolute",left:0,right:0,top:46,zIndex:2}),background:"rgba(255,255,255,0.95)",backdropFilter:"blur(22px)",WebkitBackdropFilter:"blur(22px)",border:"1px solid rgba(0,0,0,0.08)",borderRadius:20,boxShadow:"0 12px 32px rgba(0,0,0,0.2)",padding:"14px 14px 12px",transformOrigin:"top left",animation:"mfdrop .16s ease-out",maxHeight:inline?`calc(100vh - ${(pos||150)+90}px)`:"calc(100vh - 230px)",overflowY:"auto"}}>
           <div style={sec}>
             <div style={h4}>Difficulty</div>
             <div style={{display:"flex",gap:6,overflowX:"auto"}}>
@@ -3584,6 +3586,25 @@ function MapFilters({diff,setDiff,mf,setMf,count,units,cst}){
         </div>
       )}
     </>
+  );
+}
+// Small chips under the Stages filter row showing what is switched on (tap one to drop it)
+function MfChips({diff,setDiff,mf,setMf,units}){
+  if(!mfActiveCount(diff,mf))return null;
+  const keys=Object.keys(diff),mx=mfLenMax(units),N=mx*10,lo=Math.round(mf.len[0]*N),hi=Math.round(mf.len[1]*N);
+  const lenTxt=(lo/10).toFixed(1)+" – "+(hi>=N?mx+"+":(hi/10).toFixed(1))+" "+(units==="imperial"?"mi":"km");
+  const chip={flex:"none",display:"flex",alignItems:"center",gap:6,height:28,padding:"0 8px 0 11px",borderRadius:14,background:C.surface,border:`1px solid ${C.border}`,fontSize:12.5,fontWeight:500,color:C.text,whiteSpace:"nowrap"};
+  const x=<span style={{color:"#9A9A98",fontSize:15,lineHeight:1,marginTop:-1}}>×</span>;
+  const items=[];
+  if(keys.length)items.push(<button key="d" className="tap" onClick={()=>setDiff({})} style={chip}>{DIFFICULTIES.filter(d=>diff[d.val]).map(d=><TallDiamond key={d.val} color={d.color} size={13}/>)}{x}</button>);
+  if(mf.len[0]>0||mf.len[1]<1)items.push(<button key="l" className="tap" onClick={()=>setMf({...mf,len:[0,1]})} style={chip}>{lenTxt}{x}</button>);
+  if(mf.seen!=="all")items.push(<button key="s" className="tap" onClick={()=>setMf({...mf,seen:"all"})} style={chip}>{({new:"Not ridden yet",ridden:"Ridden",crown:"My crowns"})[mf.seen]}{x}</button>);
+  if(mf.cond!=="any")items.push(<button key="c" className="tap" onClick={()=>setMf({...mf,cond:"any"})} style={chip}>{({dry:"Dry",notwet:"Dry or damp"})[mf.cond]}{x}</button>);
+  return(
+    <div style={{width:"100%",display:"flex",alignItems:"center",gap:6,overflowX:"auto",marginTop:8}}>
+      {items}
+      <button className="tap" onClick={()=>{setDiff({});setMf(MF_DEFAULT);}} style={{flex:"none",background:"none",border:"none",fontSize:12.5,fontWeight:600,color:C.muted,padding:"0 6px"}}>Clear</button>
+    </div>
   );
 }
 let TC_ID=0;
@@ -10849,7 +10870,7 @@ const WHATS_NEW={
   title:"Ghost racing and map filters",
   sub:"Race the record live, filter the map, plus the race day update.",
   items:[
-    {k:"map",t:"Map filters",s:"Filter the map by difficulty, length, ridden or not, and live conditions"},
+    {k:"map",t:"Map and stage filters",s:"Filter the map and your stage list by difficulty, length, ridden or not, and live conditions"},
     {k:"flag",t:"Double levels",s:"Double blue, double red and double black stages"},
     {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
     {k:"target",t:"Goal times",s:"Set a time to chase on any stage and see where it would put you"},
@@ -11407,7 +11428,7 @@ const weekStats=weekStatsByType.all;
   const onMouseUp=()=>{mouseRef.current=null;};
   const onWheel=e=>{e.preventDefault();setZoom(z=>Math.max(8,Math.min(18,z-e.deltaY*0.003)));};    const [proximityFilter,setProximityFilter]=useState("nearby");
   const diffKeys=Object.keys(diffFilter);
-  const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
+  const filteredStages=stages.filter(s=>stagesFilter==="all"||s.privacy===stagesFilter).filter(s=>proximityFilter==="explore"||haversine(userPos,s.start)<=32187).filter(s=>diffKeys.length===0||diffFilter[s.difficulty||'blue']).filter(s=>mfMatch(s,mf,mfCond.conds,settings.units)).sort((a,b)=>sortMode==='popular'?((stageRides[b.id]||0)-(stageRides[a.id]||0)):(haversine(userPos,a.start)-haversine(userPos,b.start)));
 const mapShown=stages.filter(s=>(diffKeys.length===0||diffFilter[s.difficulty||'blue'])&&mfMatch(s,mf,mfCond.conds,settings.units));
   const mapVisIds=mfActiveCount({},mf)>0?mapShown.map(s=>String(s.id)):null;
   const popularStages=[...filteredStages].sort((a,b)=>(stageRides[b.id]||0)-(stageRides[a.id]||0)).filter(s=>(stageRides[s.id]||0)>0).slice(0,4);
@@ -11674,7 +11695,8 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                 );
               })}
             </div>}
-            {coursesFilter==="stages"&&<div style={{flexShrink:0,paddingLeft:10,borderLeft:"1px solid #E4E4E1",height:36,display:"flex",alignItems:"center"}}><DifficultyChips value={diffFilter} onChange={setDiffFilter} dots/></div>}
+{coursesFilter==="stages"&&<div style={{flexShrink:0,paddingLeft:10,borderLeft:"1px solid #E4E4E1",height:36,display:"flex",alignItems:"center"}}><MapFilters inline diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} count={filteredStages.length} units={settings.units} cst={mfCond.st}/></div>}
+{coursesFilter==="stages"&&<MfChips diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} units={settings.units}/>}
           </div>
                 {coursesFilter==="stages"&&popularStages.length>0&&(
             <div style={{padding:"22px 0 0"}}>
@@ -11699,7 +11721,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
               <button className="tap" onClick={()=>setSortMode(m=>m==='popular'?'closest':'popular')} style={{background:"none",border:"none",padding:0,fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:3,height:30}}>{sortMode==='popular'?'Popular':'Closest'}<Icon.ChevronDown size={14} color={C.muted}/></button>
             </div>
           )}
-          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
+          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{mfActiveCount(diffFilter,mf)>0?"No stages match your filters":proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{mfActiveCount(diffFilter,mf)===0&&proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}{mfActiveCount(diffFilter,mf)>0&&<button className="tap" onClick={()=>{setDiffFilter({});setMf(MF_DEFAULT);}} style={{marginTop:14,background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"10px 18px",fontSize:14,fontWeight:700}}>Reset filters</button>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
 
 
           {coursesFilter==="courses"&&(
