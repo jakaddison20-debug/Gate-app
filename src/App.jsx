@@ -10044,8 +10044,28 @@ function CoursesPrivateTop({courses,userId,onJoin,onOpen}){
     </div>
   );
 }
+// ---------- Add to calendar (.ics file) ----------
+const icsEsc=s=>String(s||"").replace(/\\/g,"\\\\").replace(/;/g,"\;").replace(/,/g,"\\,").replace(/\r?\n/g,"\\n");
+const icsDay=s=>String(s).slice(0,10).replace(/-/g,"");
+const icsNext=s=>{const d=new Date(String(s).slice(0,10)+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10).replace(/-/g,"");};
+function addCourseToCalendar({name,dates,note,uid}){
+  const list=(dates||[]).filter(Boolean);
+  if(!list.length)return false;
+  const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+Z$/,"Z");
+  const ev=list.map((d,i)=>["BEGIN:VEVENT",`UID:${uid||"rivl"}-${icsDay(d)}@rivl.uk`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${icsDay(d)}`,`DTEND;VALUE=DATE:${icsNext(d)}`,`SUMMARY:${icsEsc(list.length>1?`${name} · Day ${i+1}`:name)} (Rivl)`,...(note?[`DESCRIPTION:${icsEsc(note)}`]:[]),"END:VEVENT"].join("\r\n"));
+  const text=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Rivl//Courses//EN","CALSCALE:GREGORIAN",...ev,"END:VCALENDAR"].join("\r\n")+"\r\n";
+  try{
+    const url=URL.createObjectURL(new Blob([text],{type:"text/calendar;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download=(String(name||"course").replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()||"course")+".ics";
+    document.body.appendChild(a);a.click();document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    return true;
+  }catch(e){return false;}
+}
+const CAL_ICON=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>;
+
 function JoinCourseSheet({onClose,onJoined}){
-  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);
+  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [cal,setCal]=useState(true);
   const inp=useRef(null);const cur=useRef("");
   useEffect(()=>{const t=setTimeout(()=>inp.current&&inp.current.focus(),300);return()=>clearTimeout(t);},[]);
   const change=v=>{
@@ -10068,6 +10088,7 @@ function JoinCourseSheet({onClose,onJoined}){
     const{data,error}=await supabase.rpc('join_course',{p_code:code});
     setBusy(false);
     if(error||!data){setErr("Couldn't join. Please try again");return;}
+    if(cal&&found.event_date)addCourseToCalendar({name:found.name,dates:[found.event_date],note:`Join code ${fmtCode(code)}`,uid:code});
     onJoined(data);
   };
   const n=found&&Array.isArray(found.stage_ids)?found.stage_ids.length:0;
@@ -10096,6 +10117,12 @@ function JoinCourseSheet({onClose,onJoined}){
               <div style={{fontSize:16,fontWeight:700,color:C.text}}>{found.name}</div>
               <div style={{fontSize:12,color:C.muted,marginTop:4}}>{CM_MODE[found.mode||"race"]} · {n} stage{n===1?"":"s"}{found.event_date?` · ${new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
               <div style={{fontSize:12,color:C.muted,marginTop:6}}>Created by <span style={{color:C.text,fontWeight:600}}>{found.creator||"a rider"}</span> · {found.members||0} joined</div>
+            </div>
+          )}
+          {found&&found.event_date&&(
+            <div className="tap" onClick={()=>setCal(v=>!v)} style={{display:"flex",alignItems:"center",gap:12,border:`1px solid ${C.border}`,borderRadius:14,padding:"12px 14px",marginBottom:14,cursor:"pointer"}}>
+              <div style={{width:24,height:24,borderRadius:7,flexShrink:0,background:cal?C.blue:"#fff",border:`1.5px solid ${cal?C.blue:"#C4C4C4"}`,display:"flex",alignItems:"center",justifyContent:"center"}}>{cal&&<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg>}</div>
+              <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Add to my calendar</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>{new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}</div></div>
             </div>
           )}
           <button className="tap" onClick={join} disabled={!found||busy} style={{width:"100%",background:found?"rgba(250,250,248,0.95)":C.surface,border:found?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:found?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"14px 16px",color:found?C.text:C.muted,fontSize:15,fontWeight:700}}>{busy&&found?"Joining…":"Join course"}</button>
@@ -10139,6 +10166,7 @@ function CourseCreatedSheet({course,onClose}){
             <button className="tap" onClick={copy} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>{copied?"Copied":"Copy code"}</button>
             <button className="tap" onClick={share} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share</button>
           </div>
+          {course.eventDate&&<button className="tap" onClick={()=>addCourseToCalendar({name:course.name,dates:[course.eventDate],note:`Join code ${fmtCode(code)}`,uid:code})} style={{...pill,flex:"none",width:"100%",marginBottom:2}}>{CAL_ICON}Add to my calendar</button>}
           <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"14px 0 16px"}}>They open Courses, switch to Private and tap Join course.</div>
           <button className="tap" onClick={onClose} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"14px 16px",color:C.text,fontSize:15,fontWeight:700}}>Done</button>
         </div>
