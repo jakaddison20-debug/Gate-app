@@ -10074,7 +10074,7 @@ function CoursesPrivateTop({courses,userId,onJoin,onOpen}){
             </div>
             <div style={{flex:1,minWidth:0}}>
               <div style={{fontSize:14.5,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</div>
-              <div style={{fontSize:12,color:C.muted,marginTop:3}}>{CM_MODE[c.mode||"race"]} · {c.created_by===userId?"By you":"Joined"}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:3}}>{c.days&&c.days.length>1?`Event · ${c.days.length} days`:CM_MODE[c.mode||"race"]} · {c.created_by===userId?"By you":"Joined"}</div>
             </div>
             <div style={{fontSize:10.5,fontWeight:700,borderRadius:999,padding:"3px 9px",whiteSpace:"nowrap",color:n<=3?C.blue:C.muted,background:n<=3?"#EFF6FF":C.surface}}>{n===0?"Today":n===1?"Tomorrow":n+" days"}</div>
           </div>);})}
@@ -10102,6 +10102,17 @@ function addCourseToCalendar({name,dates,note,uid}){
   }catch(e){return false;}
 }
 const CAL_ICON=<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>;
+
+// ---------- Multi-day helpers ----------
+const dtOf=s=>new Date(String(s).slice(0,10)+"T00:00:00");
+const courseDates=c=>c&&Array.isArray(c.days)&&c.days.length?c.days.map(d=>d.date).filter(Boolean):(c&&c.eventDate?[c.eventDate]:[]);
+const dateSpan=ds=>{
+  if(!ds||!ds.length)return "";
+  const a=dtOf(ds[0]),z=dtOf(ds[ds.length-1]),full={weekday:"short",day:"numeric",month:"short"};
+  if(ds.length===1)return a.toLocaleDateString("en-GB",full);
+  const sameM=a.getMonth()===z.getMonth()&&a.getFullYear()===z.getFullYear();
+  return `${a.toLocaleDateString("en-GB",sameM?{weekday:"short",day:"numeric"}:full)} – ${z.toLocaleDateString("en-GB",full)}`;
+};
 
 function JoinCourseSheet({onClose,onJoined}){
   const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [cal,setCal]=useState(true);
@@ -10194,7 +10205,7 @@ function CourseCreatedSheet({course,onClose}){
           <div style={{textAlign:"center",padding:"6px 0 4px"}}>
             <div style={{width:54,height:54,borderRadius:"50%",background:"#F0FDF4",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 12px"}}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg></div>
             <div style={{fontSize:19,fontWeight:700,color:C.text}}>{course.name}</div>
-            <div style={{fontSize:13,color:C.muted,marginTop:2}}>{CM_MODE[course.mode||"race"]}{course.eventDate?` · ${new Date(String(course.eventDate).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
+            <div style={{fontSize:13,color:C.muted,marginTop:2}}>{courseDates(course).length>1?`Event · ${courseDates(course).length} days`:CM_MODE[course.mode||"race"]}{course.eventDate?` · ${dateSpan(courseDates(course))}`:""}</div>
           </div>
           <div style={{margin:"18px 0 12px",border:`1px solid ${C.border}`,borderRadius:16,padding:16,textAlign:"center",background:"#FAFAF8"}}>
             <div style={{fontSize:11,fontWeight:700,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Join code</div>
@@ -10205,7 +10216,7 @@ function CourseCreatedSheet({course,onClose}){
             <button className="tap" onClick={copy} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>{copied?"Copied":"Copy code"}</button>
             <button className="tap" onClick={share} style={pill}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share</button>
           </div>
-          {course.eventDate&&<button className="tap" onClick={()=>addCourseToCalendar({name:course.name,dates:[course.eventDate],note:`Join code ${fmtCode(code)}`,uid:code})} style={{...pill,flex:"none",width:"100%",marginBottom:2}}>{CAL_ICON}Add to my calendar</button>}
+          {course.eventDate&&<button className="tap" onClick={()=>addCourseToCalendar({name:course.name,dates:courseDates(course),note:`Join code ${fmtCode(code)}`,uid:code})} style={{...pill,flex:"none",width:"100%",marginBottom:2}}>{CAL_ICON}Add to my calendar</button>}
           <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"14px 0 16px"}}>They open Courses, switch to Private and tap Join course.</div>
           <button className="tap" onClick={onClose} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"14px 16px",color:C.text,fontSize:15,fontWeight:700}}>Done</button>
         </div>
@@ -10237,7 +10248,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
           {course.privacy==="private"&&<div style={{fontSize:11,fontWeight:600,color:C.muted,background:C.surface,borderRadius:6,padding:"2px 7px",flexShrink:0}}>Private</div>}
           <div style={{fontSize:11,fontWeight:600,color:modeInfo.color,background:`${modeInfo.color}15`,borderRadius:6,padding:"2px 7px",display:"flex",alignItems:"center",gap:4,flexShrink:0}}><modeInfo.Ic size={11} color={modeInfo.color}/>{modeInfo.label}</div>
         </div>
-        <div style={{fontSize:12,color:C.muted,marginTop:4}}>{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
+        <div style={{fontSize:12,color:C.muted,marginTop:4}}>{course.days&&course.days.length>1?`${course.days.length} days · `:""}{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
         <div style={{display:"flex",gap:8,marginTop:12}}>
           {box("Your best",st.mine!=null?formatTime(st.mine):<span style={{fontSize:13,fontWeight:600,color:C.mutedL}}>Not raced yet</span>)}
           {course.privacy==="private"&&course.joinCode?box("Join code",<span style={{letterSpacing:1.5}}>{fmtCode(course.joinCode)}</span>):st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
@@ -11396,7 +11407,7 @@ useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.e
   },[stageIdsKey,user,refreshTick]);
 
   
-    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],joinCode:c.join_code||null,eventDate:c.event_date||null,times:{},bestPerStage:{}})));});},[user,refreshTick]);
+    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],joinCode:c.join_code||null,eventDate:c.event_date||null,days:Array.isArray(c.days)?c.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}})));});},[user,refreshTick]);
   const [courseResults,setCourseResults]=useState([]);    const [courseCRCount,setCourseCRCount]=useState(0);
   const [courseCRList,setCourseCRList]=useState([]);
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
@@ -11703,7 +11714,7 @@ if(showBikeSetup)return(
       <style>{STYLES}</style>
       <div style={{height:44,background:"#fff"}}/>
       <div style={{height:"calc(var(--app-h) - 44px)"}}>
-        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{data:ud,error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[],event_date:c.eventDate||null}).eq('id',c.id).select('join_code').single();if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[],eventDate:c.eventDate||null,joinCode:ud&&ud.join_code?ud.join_code:null}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[],event_date:c.eventDate||null}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(data.join_code)setCreatedCourse({id:data.id,name:c.name,mode:c.mode,eventDate:c.eventDate||null,joinCode:data.join_code});if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
+        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{data:ud,error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[],event_date:c.eventDate||null,days:c.days?c.days.map(d=>({date:d.date,stage_ids:d.stageIds})):null}).eq('id',c.id).select('join_code').single();if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[],eventDate:c.eventDate||null,days:c.days||null,joinCode:ud&&ud.join_code?ud.join_code:null}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[],event_date:c.eventDate||null,days:c.days?c.days.map(d=>({date:d.date,stage_ids:d.stageIds})):null}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(data.join_code)setCreatedCourse({id:data.id,name:c.name,mode:c.mode,eventDate:c.eventDate||null,days:c.days||null,joinCode:data.join_code});if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
       </div>
     </div>
   );
@@ -11966,7 +11977,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
 
 
       {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
-      {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
+      {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,days:Array.isArray(r.days)?r.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
       {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
