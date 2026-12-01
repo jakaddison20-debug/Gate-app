@@ -530,18 +530,18 @@ function queueOfflineTime(entry){const q=getOfflineTimesQueue();q.push(entry);sa
 function newClientId(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(e){}return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12);}
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
 async function saveCourseResult(e){
-  const recQ=await supabase.from('course_results').select('total_time_ms').eq('course_id',e.course_id).order('total_time_ms',{ascending:true}).limit(1);
+  let rq=supabase.from('course_results').select('total_time_ms').eq('course_id',e.course_id);if(e.day_no)rq=rq.eq('day_no',e.day_no);const recQ=await rq.order('total_time_ms',{ascending:true}).limit(1);
   if(recQ.error)throw recQ.error;
   const rec=recQ.data;
   const record=!rec||!rec.length||e.total_time_ms<rec[0].total_time_ms;
   const base={course_id:e.course_id,user_id:e.user_id,total_time_ms:e.total_time_ms,mode:e.mode};
-  const payload={...base,splits:e.splits,client_id:e.client_id,day:e.day||null};
+  const payload={...base,splits:e.splits,client_id:e.client_id,day:e.day||null,day_no:e.day_no||null};
   let res;
   for(let k=0;k<4;k++){ // if a column hasn't been added in Supabase yet, save without it
     res=await supabase.from('course_results').insert(payload).select('id').single();
     if(!res.error||res.error.code==='23505')break;
     const m=String(res.error.message||"");
-    const bad=["day","client_id","splits"].find(f=>f in payload&&(m.includes(`'${f}'`)||m.includes(`"${f}"`)));
+    const bad=["day","client_id","splits","day_no"].find(f=>f in payload&&(m.includes(`'${f}'`)||m.includes(`"${f}"`)));
     if(!bad)break;
     delete payload[bad];
   }
@@ -8663,7 +8663,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
   const totalDist=selectedIds.reduce((acc,id)=>{const s=stages.find(x=>x.id===id);return s?acc+haversine(s.start,s.finish):acc;},0);
   const allIds=multi?days.flatMap(d=>d.ids):selectedIds;
   const sortedDays=[...days].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
-  const canSave=name.trim()&&(multi?(days.every(d=>d.date&&d.ids.length>=1)&&new Set(allIds).size>=2):selectedIds.length>=2);
+  const canSave=name.trim()&&(multi?(days.every(d=>d.date&&d.ids.length>=2)&&new Set(allIds).size>=2):selectedIds.length>=2);
   const rootRef=useRef(null);
   useEffect(()=>{const hd=rootRef.current;const el=hd&&hd.parentElement,sc=hd&&hd.nextElementSibling;if(!el||!sc)return;let y0=0;const ts=e=>{y0=e.touches[0].clientY;};const tm=e=>{const t=e.target;if(t.closest&&t.closest('.mapboxgl-map'))return;const dy=e.touches[0].clientY-y0;if(!sc.contains(t)){e.preventDefault();return;}if((sc.scrollTop<=0&&dy>0)||(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-1&&dy<0))e.preventDefault();};el.addEventListener('touchstart',ts,{passive:true});el.addEventListener('touchmove',tm,{passive:false});return()=>{el.removeEventListener('touchstart',ts);el.removeEventListener('touchmove',tm);};},[]);
 
@@ -8814,7 +8814,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
 
       <div style={{padding:"12px 16px",borderTop:`1px solid ${C.border}`,flexShrink:0}}>
         <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:multi?[...new Set(allIds)]:selectedIds,privacy:multi?"private":privacy,eventDate:multi?((sortedDays[0]||{}).date||null):(eventDate||null),days:multi?sortedDays.map(d=>({date:d.date,stageIds:d.ids})):null,mode:multi?"race":mode,times:{},bestPerStage:{},feedStops:(multi?[]:feedStops).map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
-          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}${multi?"event":"course"}`):(multi?"Add a date and stages to every day":"Select at least 2 stages")}
+          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}${multi?"event":"course"}`):(multi?"Every day needs a date and 2 stages":"Select at least 2 stages")}
         </button>
       </div>
     </div>
@@ -9304,7 +9304,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const isPractice=course.mode==="practice";
   const isMashup=course.mode==="mashup";
 
-  const progressKey=`gate_progress_${course.id}_${user.id}`;
+  const progressKey=`gate_progress_${course.id}${course.day_no?"_d"+course.day_no:""}_${user.id}`;
   const dayKey=progressKey+"_day"; // race day: the rides between stages, kept on the phone until the course is saved
   const savedProgress=(()=>{try{const s=JSON.parse(localStorage.getItem(progressKey));if(s&&Date.now()-s.savedAt<12*3600*1000)return s;}catch(e){}return null;})();
 
@@ -9663,7 +9663,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
     const base=raceBase.current;
     const sp=splits.map(s=>({stage_id:s.stageId,name:s.name,time_ms:s.time,prev_best_ms:base.stageBest[s.stageId]??null}));
     const cid=newClientId();setCourseCid(cid);
-    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,day:dayForSave(),created_at:new Date().toISOString()});
+    queueOfflineTime({kind:'course',client_id:cid,course_id:course.id,course_name:course.name,user_id:user.id,total_time_ms:total,mode:course.mode,splits:sp,stage_count:totalStages,prev_best_ms:base.courseBest===undefined?null:base.courseBest,day:dayForSave(),day_no:course.day_no||null,created_at:new Date().toISOString()});
     try{const p=JSON.parse(localStorage.getItem(progressKey));if(p){p.courseSaved=true;localStorage.setItem(progressKey,JSON.stringify(p));}}catch(e){}
     await syncOfflineTimes();
     onActivity&&onActivity();
@@ -9988,6 +9988,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
   if(phase==="done"){
     const finalTotal=isPractice?null:isMashup?mashupTotal:splits.reduce((a,s)=>a+s.time,0);
     const saveRaceResults=async()=>{if(!isMashup&&!isPractice){if(!courseSavedRef.current)await saveCourseRun();try{localStorage.removeItem(progressKey);}catch(e){}onFinish();return;}if(totalStages>1){const{error}=await supabase.from('course_results').insert({course_id:course.id,user_id:user.id,total_time_ms:finalTotal,mode:course.mode});if(error){alert("Couldn't save course result: "+error.message);}else{logEvent(user.id,'course_finish',`finished ${course.name} · ${formatTime(finalTotal)}`,null,{course_id:course.id,total_time_ms:finalTotal,stage_count:totalStages}).then(()=>onActivity&&onActivity());}}try{localStorage.removeItem(progressKey);}catch(e){}onFinish();};
+    if(course.day_no&&!isPractice&&!isMashup)return <EventDayComplete course={course} courseStages={courseStages} splits={splits} user={user} onDone={saveRaceResults}/>;
     if(!isPractice&&!isMashup&&totalStages>1)return <CourseResults course={course} courseStages={courseStages} splits={splits} user={user} day={dayRef.current} savedCid={courseCid} liveChallenges={liveChallenges} addedRuns={addedRuns} onDone={saveRaceResults}/>;
     if(!isPractice&&!isMashup)return <RaceComplete base={raceBase.current} course={course} splits={splits} courseStages={courseStages} totalStages={totalStages} onSave={saveRaceResults} user={user} liveChallenges={liveChallenges} addedRuns={addedRuns} savedCid={courseCid}/>;
     const headerBg=isPractice?"#15803D":isMashup?C.blue:C.orange;
@@ -10115,12 +10116,12 @@ const dateSpan=ds=>{
 };
 
 function JoinCourseSheet({onClose,onJoined}){
-  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [cal,setCal]=useState(true);
+  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [cal,setCal]=useState(true);const [fdays,setFdays]=useState(null);
   const inp=useRef(null);const cur=useRef("");
   useEffect(()=>{const t=setTimeout(()=>inp.current&&inp.current.focus(),300);return()=>clearTimeout(t);},[]);
   const change=v=>{
     const c=v.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
-    cur.current=c;setCode(c);setFound(null);setErr("");
+    cur.current=c;setCode(c);setFound(null);setFdays(null);setErr("");
     if(c.length===6){
       if(inp.current)inp.current.blur();
       setBusy(true);
@@ -10129,6 +10130,7 @@ function JoinCourseSheet({onClose,onJoined}){
         setBusy(false);
         if(error||!data){setErr("No course found with that code");return;}
         setFound(data);
+        supabase.rpc('course_days',{p_code:c}).then(({data:dd})=>{if(cur.current===c&&Array.isArray(dd))setFdays(dd);});
       });
     }
   };
@@ -10138,8 +10140,9 @@ function JoinCourseSheet({onClose,onJoined}){
     const{data,error}=await supabase.rpc('join_course',{p_code:code});
     setBusy(false);
     if(error||!data){setErr("Couldn't join. Please try again");return;}
-    if(cal&&found.event_date)addCourseToCalendar({name:found.name,dates:[found.event_date],note:`Join code ${fmtCode(code)}`,uid:code});
-    onJoined(data);
+    const jd=Array.isArray(fdays)&&fdays.length?fdays.map(d=>d.date).filter(Boolean):(found.event_date?[found.event_date]:[]);
+    if(cal&&jd.length)addCourseToCalendar({name:found.name,dates:jd,note:`Join code ${fmtCode(code)}`,uid:code});
+    onJoined(fdays?{...data,days:fdays}:data);
   };
   const n=found&&Array.isArray(found.stage_ids)?found.stage_ids.length:0;
   return(
@@ -10165,14 +10168,14 @@ function JoinCourseSheet({onClose,onJoined}){
           {found&&(
             <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:"13px 14px",marginBottom:14}}>
               <div style={{fontSize:16,fontWeight:700,color:C.text}}>{found.name}</div>
-              <div style={{fontSize:12,color:C.muted,marginTop:4}}>{CM_MODE[found.mode||"race"]} · {n} stage{n===1?"":"s"}{found.event_date?` · ${new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:4}}>{Array.isArray(fdays)&&fdays.length>1?`Event · ${fdays.length} days`:CM_MODE[found.mode||"race"]} · {n} stage{n===1?"":"s"}{found.event_date?` · ${Array.isArray(fdays)&&fdays.length>1?dateSpan(fdays.map(d=>d.date)):new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
               <div style={{fontSize:12,color:C.muted,marginTop:6}}>Created by <span style={{color:C.text,fontWeight:600}}>{found.creator||"a rider"}</span> · {found.members||0} joined</div>
             </div>
           )}
           {found&&found.event_date&&(
             <div className="tap" onClick={()=>setCal(v=>!v)} style={{display:"flex",alignItems:"center",gap:12,border:`1px solid ${C.border}`,borderRadius:14,padding:"12px 14px",marginBottom:14,cursor:"pointer"}}>
               <div style={{width:24,height:24,borderRadius:7,flexShrink:0,background:cal?C.blue:"#fff",border:`1.5px solid ${cal?C.blue:"#C4C4C4"}`,display:"flex",alignItems:"center",justifyContent:"center"}}>{cal&&<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg>}</div>
-              <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Add to my calendar</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>{new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}</div></div>
+              <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Add to my calendar</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>{Array.isArray(fdays)&&fdays.length>1?dateSpan(fdays.map(d=>d.date)):new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})}</div></div>
             </div>
           )}
           <button className="tap" onClick={join} disabled={!found||busy} style={{width:"100%",background:found?"rgba(250,250,248,0.95)":C.surface,border:found?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:found?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"14px 16px",color:found?C.text:C.muted,fontSize:15,fontWeight:700}}>{busy&&found?"Joining…":"Join course"}</button>
@@ -10232,6 +10235,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
   const url=cs.length?recapMapUrl(map,480,200):null;
   const dist=cs.reduce((a,s)=>a+stageLengthM(s),0);
   const modeInfo={practice:{Ic:Icon.Flag,label:"Practice",color:C.green},race:{Ic:Icon.Flag,label:"Race",color:C.blue},mashup:{Ic:Icon.Lightning,label:"Mashup",color:C.blue}}[course.mode||"race"];
+  if(course.days&&course.days.length>1)modeInfo.label="Event";
   const allDone=cs.length>0&&cs.every(s=>s.time);
   const fs=(course.feedStops||[]).length;
   const st=stats||{};
@@ -10253,7 +10257,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
           {box("Your best",st.mine!=null?formatTime(st.mine):<span style={{fontSize:13,fontWeight:600,color:C.mutedL}}>Not raced yet</span>)}
           {course.privacy==="private"&&course.joinCode?box("Join code",<span style={{letterSpacing:1.5}}>{fmtCode(course.joinCode)}</span>):st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
         </div>
-        <button className="tap" onClick={e=>{e.stopPropagation();onStart(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+        <button className="tap" onClick={e=>{e.stopPropagation();(course.days&&course.days.length>1?onOpen:onStart)(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
           <modeInfo.Ic size={16} color={C.blue}/>Start {modeInfo.label}
         </button>
       </div>
@@ -10261,6 +10265,280 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
   );
 }
 // Course page: opened by tapping a course card. Map, your best, record, then Stages / Leaderboard / Your races.
+// ---------- Multi-day events: event page, standings, Day complete ----------
+const evToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;};
+const evDate=s=>dtOf(s).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
+const evGap=ms=>(Math.abs(ms)/1000).toFixed(1)+"s";
+function evCalc(course,rows,who,uid){
+  const n=course.days.length,today=evToday();
+  const per={};
+  rows.forEach(r=>{const p=per[r.user_id]=per[r.user_id]||{};const k=r.day_no;if(!p[k]||r.total_time_ms<p[k].time)p[k]={time:r.total_time_ms,splits:Array.isArray(r.splits)?r.splits:[]};});
+  const person=id=>({id,name:id===uid?"You":((who[id]&&who[id].display_name)||"Rider"),avatar:(who[id]&&who[id].avatar_url)||null});
+  const dayBoards=course.days.map((_,i)=>Object.keys(per).filter(id=>per[id][i+1]).map(id=>({...person(id),time:per[id][i+1].time,splits:per[id][i+1].splits,days:per[id]})).sort((a,b)=>a.time-b.time));
+  const need=[];course.days.forEach((d,i)=>{if(d.date<=today)need.push(i+1);});
+  const fin=[],part=[];
+  Object.keys(per).forEach(id=>{
+    const rode=need.filter(k=>per[id][k]);
+    if(need.length&&rode.length===need.length)fin.push({...person(id),time:rode.reduce((a,k)=>a+per[id][k].time,0),days:per[id]});
+    else part.push({...person(id),days:per[id],rode:Object.keys(per[id]).map(Number).sort((a,b)=>a-b)});
+  });
+  fin.sort((a,b)=>a.time-b.time);
+  return{n,today,need,per,dayBoards,fin,part,riders:Object.keys(per).length};
+}
+function useEventData(course,user){
+  const [st,setSt]=useState(null);
+  useEffect(()=>{let off=false;(async()=>{
+    const{data}=await supabase.from('course_results').select('user_id,total_time_ms,splits,day_no').eq('course_id',course.id).not('day_no','is',null);
+    const rows=data||[];const ids=[...new Set(rows.map(r=>r.user_id))];
+    const who={};
+    if(ids.length){const{data:p}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);(p||[]).forEach(x=>{who[x.id]=x;});}
+    if(!off)setSt({rows,who});
+  })();return()=>{off=true;};},[course.id]);
+  return st;
+}
+const evChip=(t,k)=>{const c=k==="g"?{bg:"#F0FDF4",fg:C.green}:k==="b"?{bg:"#EFF6FF",fg:C.blue}:{bg:C.surface,fg:C.muted};return <span style={{display:"inline-block",fontSize:10.5,fontWeight:700,borderRadius:999,padding:"3px 9px",background:c.bg,color:c.fg,whiteSpace:"nowrap"}}>{t}</span>;};
+function EvRow({pos,r,sub,lead,dim}){
+  return(
+    <div style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:r.name==="You"?"#F3F7FF":"#fff",borderRadius:10,marginBottom:6,border:`1px solid ${r.name==="You"?`${C.blue}55`:C.border}`,opacity:dim?0.6:1}}>
+      <div style={{width:34,flexShrink:0}}>{pos?<PositionBadge pos={pos} size={30}/>:<div style={{textAlign:"center",color:C.mutedL,fontWeight:700}}>—</div>}</div>
+      <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:10}}>
+        <Avatar size={32} url={r.avatar}/>
+        <div style={{minWidth:0}}>
+          <div style={{fontSize:13,fontWeight:r.name==="You"?700:500,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+          {sub&&<div style={{fontSize:11,color:C.muted,marginTop:1,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{sub}</div>}
+        </div>
+      </div>
+      <div style={{textAlign:"right"}}>
+        <div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+        {lead!=null&&lead>0&&<div style={{display:"flex",alignItems:"center",justifyContent:"flex-end",gap:3,marginTop:2}}><svg width="7" height="7" viewBox="0 0 10 10"><path d="M1 1 L9 1 L5 9 Z" fill={C.muted}/></svg><span style={{fontSize:10,color:C.muted,fontWeight:700}}>+{evGap(lead)}</span></div>}
+      </div>
+    </div>
+  );
+}
+function EvPodium({list}){
+  const col=(r,pos)=>{if(!r)return null;const ring=pos===1?"#C9A227":"#AEB2B8",size=pos===1?60:48,h=pos===1?118:pos===2?84:64;return(
+    <div key={pos} style={{display:"flex",flexDirection:"column",alignItems:"center"}}>
+      <div style={{borderRadius:"50%",border:`3px solid ${ring}`,marginBottom:8,lineHeight:0}}><Avatar size={size} url={r.avatar}/></div>
+      <div style={{fontSize:14,fontWeight:r.name==="You"?700:500,color:C.text,maxWidth:100,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.name}</div>
+      <div style={{fontSize:12,color:C.muted,margin:"2px 0 10px",fontVariantNumeric:"tabular-nums"}}>{formatTime(r.time)}</div>
+      <div style={{width:100,height:h,background:pos===1?"#FFFBEB":C.surface,border:`1px solid ${pos===1?"#F3E3B0":C.border}`,borderBottom:"none",borderRadius:"12px 12px 0 0",display:"flex",alignItems:"center",justifyContent:"center"}}><PositionBadge pos={pos} size={pos===1?40:32}/></div>
+    </div>
+  );};
+  return <div style={{display:"flex",justifyContent:"center",alignItems:"flex-end",gap:6,padding:"8px 2px 0",borderBottom:`1px solid ${C.border}`,marginBottom:12}}>{col(list[1],2)}{col(list[0],1)}{col(list[2],3)}</div>;
+}
+function EventPage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
+  const [tab,setTab]=useState("days");
+  const [sub,setSub]=useState("overall");
+  const [openD,setOpenD]=useState({});
+  const [run,setRun]=useState(null);
+  const data=useEventData(course,user);
+  const days=course.days;
+  const dst=days.map(d=>d.stageIds.map(id=>stages.find(s=>String(s.id)===String(id))).filter(Boolean));
+  const cs=dst.flat();
+  const ddist=dst.map(l=>l.reduce((a,s)=>a+stageLengthM(s),0));
+  const dist=ddist.reduce((a,b)=>a+b,0);
+  const isMine=course.created_by===user.id;
+  const today=evToday();
+  const R=data?evCalc(course,data.rows,data.who,user.id):null;
+  const my=(R&&R.per[user.id])||{};
+  const myDays=Object.keys(my).map(Number).sort((a,b)=>a-b);
+  const myTotal=myDays.length?myDays.reduce((a,k)=>a+my[k].time,0):null;
+  const mePos=R?R.fin.findIndex(r=>r.id===user.id):-1;
+  const lead=R&&R.fin[0];
+  const dstate=i=>my[i+1]?"done":days[i].date===today?"open":days[i].date>today?"soon":"closed";
+  const openIdx=days.findIndex((d,i)=>d.date===today&&!my[i+1]);
+  const doneTodayIdx=days.findIndex((d,i)=>d.date===today&&my[i+1]);
+  const nextIdx=days.findIndex(d=>d.date>today);
+  const startDay=i=>onStart({...course,name:`${course.name} · Day ${i+1}`,eventName:course.name,eventDays:days,stageIds:days[i].stageIds,days:null,mode:"race",day_no:i+1,feedStops:[],joinCode:null});
+  const cell=(v,l,first)=><div style={{padding:"12px 8px",textAlign:"center",borderLeft:first?"none":"1px solid #EFEFEC"}}><div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:1}}>{l}</div></div>;
+  const note=t=><div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"6px 0 12px",lineHeight:1.45}}>{t}</div>;
+  const btnStyle=on=>({width:"100%",background:on?"rgba(250,250,248,0.95)":C.surface,border:on?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:on?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"13px 16px",color:on?C.text:C.muted,fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8});
+  let foot,footSub="";
+  if(openIdx>=0){foot={t:`Start Day ${openIdx+1}`,on:true,fn:()=>startDay(openIdx)};footSub=`Day ${openIdx+1} is open until midnight tonight`;}
+  else if(doneTodayIdx>=0){foot={t:`Day ${doneTodayIdx+1} complete`,on:false};footSub=nextIdx>=0?`Day ${nextIdx+1} opens ${evDate(days[nextIdx].date)}`:"";}
+  else if(nextIdx>=0){foot={t:`Day ${nextIdx+1} opens ${evDate(days[nextIdx].date)}`,on:false};footSub=R?`${R.riders} rider${R.riders===1?"":"s"} so far`:"";}
+  else{foot={t:`Event complete${mePos>=0?` · P${mePos+1} overall`:""}`,on:false};}
+  const dayCard=(d,i)=>{
+    const s=dstate(i),done=s==="done",rank=done&&R?R.dayBoards[i].findIndex(x=>x.id===user.id)+1:0;
+    const right=done?<><div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(my[i+1].time)}</div>{rank>0&&<div style={{marginTop:3}}>{evChip(`P${rank} ${d.date===today?"today":"that day"}`,"g")}</div>}</>
+      :s==="open"?evChip("Open today","b"):s==="soon"?evChip("Opens "+evDate(d.date).split(" ")[0],"m"):evChip("Closed","m");
+    const dn=<div style={{width:44,height:44,borderRadius:"50%",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",lineHeight:1.1,fontSize:9.5,fontWeight:800,letterSpacing:0.4,background:done?"#F0FDF4":s==="open"?"#EFF6FF":C.surface,color:done?C.green:s==="open"?C.blue:C.muted,border:`1.5px solid ${done?"#BBF7D0":s==="open"?`${C.blue}55`:C.border}`}}>{done?<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg>:<span>DAY<br/><span style={{fontSize:15}}>{i+1}</span></span>}</div>;
+    const mySp=done?my[i+1].splits:[];
+    return(
+      <div key={i} style={{border:`1px solid ${C.border}`,borderRadius:14,marginBottom:10,overflow:"hidden",background:"#fff",boxShadow:"0 1px 4px rgba(0,0,0,0.05)"}}>
+        <div className="tap" onClick={()=>setOpenD(o=>({...o,[i]:!o[i]}))} style={{display:"flex",alignItems:"center",gap:12,padding:12,cursor:"pointer"}}>
+          {dn}
+          <div style={{flex:1,minWidth:0}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Day {i+1} · {evDate(d.date)}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{dst[i].length} stages · {formatDist(ddist[i])}</div></div>
+          <div style={{textAlign:"right",flexShrink:0}}>{right}</div>
+          <div style={{transform:openD[i]?"rotate(90deg)":"none",transition:"transform .15s",display:"flex"}}><Icon.ChevronRight size={16} color={C.mutedL}/></div>
+        </div>
+        {openD[i]&&<div style={{padding:"0 12px 12px",borderTop:`1px solid ${C.border}`}}>
+          {dst[i].map((st,j)=>{const sp=mySp.find(x=>String(x.stage_id)===String(st.id));return(
+            <div key={st.id}>
+              {j>0&&<div style={{fontSize:11.5,color:C.muted,padding:"7px 0 7px 38px"}}>Ride to Stage {j+1} · {formatDist(haversine(dst[i][j-1].finish,st.start))}</div>}
+              <div className="tap" onClick={()=>onOpenStage(st)} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 10px",marginTop:j===0?10:0,background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{j+1}</div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(st)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{st.name}</div></div>
+                  <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>{formatDist(stageLengthM(st))}</div>
+                </div>
+                {sp&&<div style={{fontSize:14,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(sp.time_ms)}</div>}
+              </div>
+            </div>);})}
+        </div>}
+      </div>
+    );
+  };
+  const standings=()=>{
+    if(!R)return note("Loading…");
+    const isO=sub==="overall",k=isO?0:parseInt(sub.slice(1),10);
+    const list=isO?R.fin:R.dayBoards[k-1];
+    const opts=[{val:"overall",label:"Overall"},...days.map((_,i)=>({val:"d"+(i+1),label:"Day "+(i+1)}))];
+    const partLabel=(()=>{const sets=[...new Set(R.part.map(r=>r.rode.join(",")))];return sets.length===1&&R.part[0]&&R.part[0].rode.length===1?`Rode Day ${R.part[0].rode[0]} only`:"Rode some days only";})();
+    return(<>
+      <div style={{marginBottom:12}}><LbSeg full value={sub} onChange={setSub} options={opts}/></div>
+      {!list.length?note(isO?"No overall times yet":`Day ${k} results appear as riders finish it`):<>
+        <EvPodium list={list}/>
+        {list.map((r,i)=><EvRow key={r.id} pos={i+1} r={r} lead={i>0?r.time-list[0].time:null} sub={isO&&days.length>1?days.map((_,j)=>r.days[j+1]?`D${j+1} ${formatTime(r.days[j+1].time)}`:null).filter(Boolean).join("  ·  "):null}/>)}
+      </>}
+      {isO&&R.part.length>0&&<>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"16px 0 8px"}}>{partLabel}</div>
+        {R.part.map(r=><EvRow key={r.id} pos={null} dim r={{...r,time:r.days[r.rode[0]].time}} sub={r.rode.map(j=>`D${j} ${formatTime(r.days[j].time)}`).join("  ·  ")}/>)}
+      </>}
+      {isO&&note("Overall is every stage time added together. Riders only rank overall once they have ridden every day that has opened.")}
+    </>);
+  };
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:44,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top,0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onClose} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:17,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          <div style={{fontSize:12,color:C.muted}}>Event · {days.length} days · {cs.length} stages · {formatDist(dist)}</div>
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onEdit(course)} style={{background:"#F2F2F0",border:"none",borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:600,color:C.text,flexShrink:0}}>Edit</button>}
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        <div style={{margin:"14px 16px 0"}}><CourseStagesMap courseStages={cs} height={220}/></div>
+        <div style={{margin:"14px 16px 0",border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+          {cell(myTotal!=null?formatTime(myTotal):"—","Your total",true)}
+          {cell(mePos>=0?`P${mePos+1}`:"—",R?`of ${R.riders} rider${R.riders===1?"":"s"}`:"riders")}
+          {cell(`${myDays.length} of ${days.length}`,"Days ridden")}
+        </div>
+        {lead&&<div style={{margin:"10px 16px 0",display:"flex",alignItems:"center",gap:10,background:"#FFFBEB",border:"1px solid #F5E3A3",borderRadius:14,padding:"10px 12px"}}>
+          <GoldCrown size={18}/>
+          <div style={{flex:1,minWidth:0,fontSize:13,color:"#92400E"}}>Leading <b style={{fontWeight:800}}>{lead.name==="You"?"you":lead.name}</b> · <span style={{fontVariantNumeric:"tabular-nums"}}>{formatTime(lead.time)}</span></div>
+          {mePos>0&&<H2hPill d={R.fin[mePos].time-lead.time}/>}
+        </div>}
+        <div style={{position:"sticky",top:0,zIndex:4,background:"#fff",padding:"16px 14px 10px"}}>
+          <LbSeg full value={tab} onChange={setTab} options={[{val:"days",label:"Days"},{val:"lb",label:"Standings"},{val:"runs",label:"Your results"}]}/>
+        </div>
+        <div style={{padding:"0 14px 8px"}}>
+          {tab==="days"&&<>
+            {days.map(dayCard)}
+            {note("Ride each day on its date, stages in order, like a Race. Each day has its own result, and your overall time is every stage time added together.")}
+          </>}
+          {tab==="lb"&&standings()}
+          {tab==="runs"&&(!R?note("Loading…"):!myDays.length?note("You haven't ridden this event yet"):<>
+            {myDays.map(k=>{const rank=R.dayBoards[k-1].findIndex(x=>x.id===user.id)+1;return(
+              <div key={k} className="tap" onClick={()=>setRun({course_id:course.id,course_name:`${course.name} · Day ${k}`,total_time_ms:my[k].time,splits:my[k].splits,mode:"race",finished_at:null})} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",background:"#fff",borderRadius:10,marginBottom:6,border:`1px solid ${C.border}`,cursor:"pointer"}}>
+                <div style={{width:38,height:38,borderRadius:"50%",background:"#F0FDF4",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l5 5L19 7"/></svg></div>
+                <div style={{flex:1,minWidth:0}}><div style={{fontSize:13.5,fontWeight:600,color:C.text}}>Day {k} · {evDate(days[k-1].date)}</div><div style={{fontSize:11.5,color:C.muted,marginTop:2}}>{dst[k-1].length} stages</div></div>
+                <div style={{textAlign:"right",flexShrink:0}}><div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(my[k].time)}</div>{rank>0&&<div style={{marginTop:3}}>{evChip(`P${rank} that day`,"g")}</div>}</div>
+                <Icon.ChevronRight size={16} color={C.mutedL}/>
+              </div>);})}
+            {note("Tap a day to see every stage split")}
+          </>)}
+        </div>
+        {isMine&&<button className="tap" onClick={()=>onDelete(course.id)} style={{display:"block",margin:"14px auto 8px",background:"none",border:"none",color:C.red,fontSize:13,fontWeight:600}}>Delete event</button>}
+        <div style={{height:16}}/>
+      </div>
+      <div style={{padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 16px)",borderTop:`1px solid ${C.border}`,background:"#fff",flexShrink:0}}>
+        <button className="tap" disabled={!foot.on} onClick={foot.fn} style={btnStyle(foot.on)}>{foot.on&&<Icon.Flag size={16} color={C.blue}/>}{foot.t}</button>
+        {footSub&&<div style={{textAlign:"center",fontSize:11.5,color:C.muted,marginTop:8}}>{footSub}</div>}
+      </div>
+      {run&&<CourseRunScreen run={run} stages={stages} onClose={()=>setRun(null)}/>}
+    </div>
+  );
+}
+// After each day of an event: day time, positions, overall after this day, what's next.
+function EventDayComplete({course,courseStages,splits,user,onDone}){
+  const dn=course.day_no,days=course.eventDays||[];
+  const myTotal=splits.reduce((a,s)=>a+s.time,0);
+  const [d,setD]=useState(null);
+  const [copied,setCopied]=useState(false);
+  useEffect(()=>{let off=false;(async()=>{
+    const{data}=await supabase.from('course_results').select('user_id,total_time_ms,splits,day_no').eq('course_id',course.id).not('day_no','is',null);
+    const rows=[...(data||[])];
+    if(!rows.some(r=>r.user_id===user.id&&r.day_no===dn&&r.total_time_ms===myTotal))rows.push({user_id:user.id,total_time_ms:myTotal,day_no:dn,splits:splits.map(s=>({stage_id:s.stageId,time_ms:s.time}))}); // this run, even if it hasn't uploaded yet
+    const ids=[...new Set(rows.map(r=>r.user_id))];const who={};
+    if(ids.length){const{data:p}=await supabase.from('profiles').select('id,display_name,avatar_url').in('id',ids);(p||[]).forEach(x=>{who[x.id]=x;});}
+    if(!off)setD({rows,who});
+  })();return()=>{off=true;};},[]);
+  const R=d&&days.length?evCalc({days},d.rows,d.who,user.id):null;
+  const board=R?R.dayBoards[dn-1]:[];
+  const dayPos=R?board.findIndex(x=>x.id===user.id)+1:0;
+  const ovPos=R?R.fin.findIndex(x=>x.id===user.id)+1:0;
+  const lead=R&&R.fin[0];
+  const dist=courseStages.reduce((a,s)=>a+stageLengthM(s),0);
+  const next=days[dn]; // the following day, if there is one
+  const stagePos=st=>{const t=board.map(b=>{const x=b.splits.find(y=>String(y.stage_id)===String(st.id));return x?{id:b.id,t:x.time_ms}:null;}).filter(Boolean).sort((a,b)=>a.t-b.t);return t.findIndex(x=>x.id===user.id)+1;};
+  const cell=(v,l,first)=><div style={{padding:"12px 8px",textAlign:"center",borderLeft:first?"none":"1px solid #EFEFEC"}}><div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:1}}>{l}</div></div>;
+  const lab=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"18px 0 10px"}}>{t}</div>;
+  const share=async()=>{
+    const text=`Day ${dn} of ${course.eventName||"my event"} on Rivl: ${formatTime(myTotal)}${dayPos?` · P${dayPos} today`:""}${ovPos?` · P${ovPos} overall`:""}`;
+    if(navigator.share){try{await navigator.share({title:course.eventName||"Rivl",text});return;}catch(e){if(e&&e.name==="AbortError")return;}}
+    try{await navigator.clipboard.writeText(text);}catch(e){}setCopied(true);setTimeout(()=>setCopied(false),1800);
+  };
+  const top=R?R.fin.slice(0,4):[];const meIn=top.some(x=>x.name==="You");
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:100,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"calc(env(safe-area-inset-top,0px) + 16px) 16px 12px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onDone} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:17,fontWeight:700,color:C.text}}>Day {dn} complete</div>
+          <div style={{fontSize:12,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.eventName}{days[dn-1]?` · ${evDate(days[dn-1].date)}`:""}</div>
+        </div>
+      </div>
+      <div style={{flex:1,overflowY:"auto"}}>
+        <div style={{textAlign:"center",padding:"22px 16px 16px"}}>
+          <div style={{fontSize:12,fontWeight:700,color:C.green,letterSpacing:0.4}}>✓ Day {dn} time</div>
+          <div style={{fontSize:44,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums",margin:"4px 0 10px"}}>{formatTime(myTotal)}</div>
+          <div style={{display:"flex",gap:6,justifyContent:"center"}}>{dayPos>0&&evChip(`P${dayPos} today`,"g")}{ovPos>0&&evChip(`P${ovPos} overall`,"b")}</div>
+        </div>
+        <div style={{margin:"0 16px",border:`1px solid ${C.border}`,borderRadius:16,display:"grid",gridTemplateColumns:"repeat(3,1fr)"}}>
+          {cell(ovPos>0?`P${ovPos}`:"—","Overall",true)}
+          {cell(!lead||!ovPos?"—":ovPos===1?"Leading":"+"+evGap(R.fin[ovPos-1].time-lead.time),ovPos===1?"Overall":"Behind leader")}
+          {cell(formatDist(dist),"Distance")}
+        </div>
+        <div style={{padding:"0 14px"}}>
+          {lab("Your stages")}
+          {courseStages.map((st,i)=>{const sp=splits[i];const p=R?stagePos(st):0;return(
+            <div key={st.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",background:"#fff",borderRadius:10,border:`1px solid ${C.border}`,marginBottom:6}}>
+              <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{i+1}</div>
+              <div style={{flex:1,minWidth:0,display:"flex",alignItems:"center",gap:7}}><svg width="10" height="13" viewBox="0 0 18 24" style={{flexShrink:0}}><path d="M9 1L17 12 9 23 1 12z" fill={courseDiffColor(st)}/></svg><div style={{fontSize:13.5,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{st.name}</div></div>
+              <div style={{textAlign:"right"}}><div style={{fontSize:14.5,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{sp?formatTime(sp.time):"—"}</div>{p>0&&<div style={{marginTop:2}}>{evChip(`P${p}`,"m")}</div>}</div>
+            </div>);})}
+          {lab(`Overall after Day ${dn}`)}
+          {!R?<div style={{fontSize:12,color:C.muted,textAlign:"center"}}>Loading…</div>:<>
+            {top.map((r,i)=><EvRow key={r.id} pos={i+1} r={r} lead={i>0?r.time-top[0].time:null}/>)}
+            {!meIn&&ovPos>0&&<EvRow pos={ovPos} r={R.fin[ovPos-1]} lead={R.fin[ovPos-1].time-top[0].time}/>}
+            <div style={{fontSize:12,color:C.muted,textAlign:"center",margin:"6px 0 4px"}}>Day times and overall update as more riders finish</div>
+          </>}
+          {next&&<div style={{display:"flex",alignItems:"center",gap:12,margin:"16px 0 0",padding:12,borderRadius:14,background:"#EFF6FF",border:`1px solid ${C.blue}33`}}>
+            <div style={{width:44,height:44,borderRadius:"50%",background:"#fff",border:`1.5px solid ${C.blue}55`,color:C.blue,display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",lineHeight:1.1,fontSize:9.5,fontWeight:800,flexShrink:0}}><span>DAY<br/><span style={{fontSize:15}}>{dn+1}</span></span></div>
+            <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700,color:C.text}}>Day {dn+1} · {evDate(next.date)}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{(next.stageIds||[]).length} stages · opens at midnight</div></div>
+          </div>}
+          <div style={{height:20}}/>
+        </div>
+      </div>
+      <div style={{padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 16px)",borderTop:`1px solid ${C.border}`,background:"#fff",flexShrink:0}}>
+        <button className="tap" onClick={share} style={{width:"100%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"13px 16px",color:C.text,fontSize:15,fontWeight:700}}>{copied?"Copied":`Share Day ${dn}`}</button>
+      </div>
+    </div>
+  );
+}
+
 function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
   const [tab,setTab]=useState("stages");
   const [d,setD]=useState(null);
@@ -11088,10 +11366,13 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"filters-1",
-  title:"Ghost racing and map filters",
-  sub:"Race the record live, filter the map, plus the race day update.",
+  id:"events-1",
+  title:"Private courses and multi-day events",
+  sub:"Plan rides with your mates: join codes, calendar invites and multi-day events.",
   items:[
+    {k:"cal",t:"Private courses",s:"Make a course just for your mates and share a join code. Planned courses show with days to go"},
+    {k:"flag",t:"Multi-day events",s:"Several days, different stages each day, with day results and an overall total"},
+    {k:"cal",t:"Add to calendar",s:"Put a course or every day of an event in your calendar when you create or join it"},
     {k:"map",t:"Map and stage filters",s:"Filter the map and your stage list by difficulty, length, ridden or not, and live conditions"},
     {k:"flag",t:"Double levels",s:"Double blue, double red and double black stages"},
     {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
@@ -11976,7 +12257,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
-      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
+      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;const PageC=pc.days&&pc.days.length>1?EventPage:CoursePage;return <PageC course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,days:Array.isArray(r.days)?r.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
       {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
       {/* Stage detail (from stages tab) */}
