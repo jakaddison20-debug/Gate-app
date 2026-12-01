@@ -10003,6 +10003,101 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 }
 
 // ── Course Card ───────────────────────────────────────────────────────────────
+// ---------- Private courses: Join course button, Planned list, Join sheet ----------
+const fmtCode=c=>c?`${String(c).slice(0,3)} ${String(c).slice(3)}`:"";
+const daysTo=d=>{if(!d)return null;const t=new Date();t.setHours(0,0,0,0);return Math.round((new Date(String(d).slice(0,10)+"T00:00:00")-t)/86400000);};
+const CM_MON=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+const CM_MODE={practice:"Practice",race:"Race",mashup:"Mashup"};
+const cmSec=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",margin:"16px 0 8px"}}>{t}</div>;
+function CoursesPrivateTop({courses,userId,onJoin,onOpen}){
+  const planned=courses.filter(c=>c.eventDate&&daysTo(c.eventDate)>=0).sort((a,b)=>String(a.eventDate).localeCompare(String(b.eventDate)));
+  return(
+    <div>
+      <button className="tap" onClick={onJoin} style={{width:"100%",display:"flex",alignItems:"center",gap:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"13px 14px",textAlign:"left",color:C.text}}>
+        <div style={{width:34,height:34,borderRadius:10,background:`${C.blue}15`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="M11.5 12 21 2.5M17 6l3 3M14.5 8.5l2.5 2.5"/></svg>
+        </div>
+        <div style={{flex:1}}><div style={{fontSize:14.5,fontWeight:700}}>Join course</div><div style={{fontSize:12,color:C.muted,marginTop:1}}>Enter a code from a mate</div></div>
+        <svg width="9" height="15" viewBox="0 0 9 15" fill="none" stroke={C.mutedL} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M1.5 1.5 7.5 7.5 1.5 13.5"/></svg>
+      </button>
+      {planned.length>0&&<>{cmSec("Planned")}
+        {planned.map(c=>{const n=daysTo(c.eventDate),d=new Date(String(c.eventDate).slice(0,10)+"T00:00:00");return(
+          <div key={c.id} className="tap" onClick={()=>onOpen(c)} style={{display:"flex",alignItems:"center",gap:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"11px 12px",marginBottom:8,boxShadow:"0 1px 4px rgba(0,0,0,0.05)",cursor:"pointer"}}>
+            <div style={{width:46,height:50,borderRadius:11,background:C.surface,flexShrink:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",lineHeight:1.1}}>
+              <span style={{fontSize:10,fontWeight:700,color:C.blue,letterSpacing:0.6}}>{CM_MON[d.getMonth()]}</span>
+              <span style={{fontSize:19,fontWeight:800,color:C.text}}>{d.getDate()}</span>
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:14.5,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{c.name}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:3}}>{CM_MODE[c.mode||"race"]} · {c.created_by===userId?"By you":"Joined"}</div>
+            </div>
+            <div style={{fontSize:10.5,fontWeight:700,borderRadius:999,padding:"3px 9px",whiteSpace:"nowrap",color:n<=3?C.blue:C.muted,background:n<=3?"#EFF6FF":C.surface}}>{n===0?"Today":n===1?"Tomorrow":n+" days"}</div>
+          </div>);})}
+      </>}
+      {courses.length>0&&cmSec("Your private courses")}
+    </div>
+  );
+}
+function JoinCourseSheet({onClose,onJoined}){
+  const [code,setCode]=useState("");const [found,setFound]=useState(null);const [err,setErr]=useState("");const [busy,setBusy]=useState(false);
+  const inp=useRef(null);const cur=useRef("");
+  useEffect(()=>{const t=setTimeout(()=>inp.current&&inp.current.focus(),300);return()=>clearTimeout(t);},[]);
+  const change=v=>{
+    const c=v.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
+    cur.current=c;setCode(c);setFound(null);setErr("");
+    if(c.length===6){
+      if(inp.current)inp.current.blur();
+      setBusy(true);
+      supabase.rpc('peek_course',{p_code:c}).then(({data,error})=>{
+        if(cur.current!==c)return;
+        setBusy(false);
+        if(error||!data){setErr("No course found with that code");return;}
+        setFound(data);
+      });
+    }
+  };
+  const join=async()=>{
+    if(!found||busy)return;
+    setBusy(true);
+    const{data,error}=await supabase.rpc('join_course',{p_code:code});
+    setBusy(false);
+    if(error||!data){setErr("Couldn't join. Please try again");return;}
+    onJoined(data);
+  };
+  const n=found&&Array.isArray(found.stage_ids)?found.stage_ids.length:0;
+  return(
+    <>
+      <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:9000}} onClick={onClose}/>
+      <div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"22px 22px 0 0",zIndex:9001,paddingBottom:"calc(env(safe-area-inset-bottom,0px) + 16px)"}}>
+        <div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:38,height:5,borderRadius:3,background:"#DADAD6"}}/></div>
+        <div style={{display:"flex",alignItems:"center",padding:"8px 16px 12px",borderBottom:`1px solid ${C.border}`}}>
+          <div style={{flex:1,fontSize:17,fontWeight:700,color:C.text}}>Join a course</div>
+          <button className="tap" onClick={onClose} style={{background:"none",border:"none",fontSize:24,color:C.muted,lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>
+        <div style={{padding:16}}>
+          <div style={{fontSize:12,color:C.muted,textAlign:"center",marginBottom:10}}>Enter the 6 character code a mate shared with you.</div>
+          <div style={{position:"relative",display:"flex",gap:8,justifyContent:"center",margin:"6px 0 16px"}}>
+            {[0,1,2,3,4,5].map(i=><div key={i} style={{display:"flex",alignItems:"center",gap:8}}>
+              {i===3&&<div style={{width:10,height:2,borderRadius:1,background:"#C4C4C4"}}/>}
+              <div style={{width:42,height:54,border:`1.5px solid ${i===code.length&&!found?C.blue:C.border}`,boxShadow:i===code.length&&!found?`0 0 0 3px ${C.blue}18`:"none",borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,fontWeight:800,color:C.text}}>{code[i]||""}</div>
+            </div>)}
+            <input ref={inp} value={code} onChange={e=>change(e.target.value)} autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} maxLength={8} style={{position:"absolute",inset:0,width:"100%",height:"100%",opacity:0,fontSize:16,border:"none",background:"none"}}/>
+          </div>
+          {err&&<div style={{fontSize:12.5,color:C.red,textAlign:"center",marginBottom:12,fontWeight:600}}>{err}</div>}
+          {busy&&!found&&!err&&<div style={{fontSize:12.5,color:C.muted,textAlign:"center",marginBottom:12}}>Checking code…</div>}
+          {found&&(
+            <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:"13px 14px",marginBottom:14}}>
+              <div style={{fontSize:16,fontWeight:700,color:C.text}}>{found.name}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:4}}>{CM_MODE[found.mode||"race"]} · {n} stage{n===1?"":"s"}{found.event_date?` · ${new Date(String(found.event_date).slice(0,10)+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})}`:""}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:6}}>Created by <span style={{color:C.text,fontWeight:600}}>{found.creator||"a rider"}</span> · {found.members||0} joined</div>
+            </div>
+          )}
+          <button className="tap" onClick={join} disabled={!found||busy} style={{width:"100%",background:found?"rgba(250,250,248,0.95)":C.surface,border:found?"1.5px solid #E2E2DE":"1.5px solid transparent",borderRadius:14,boxShadow:found?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:"14px 16px",color:found?C.text:C.muted,fontSize:15,fontWeight:700}}>{busy&&found?"Joining…":"Join course"}</button>
+        </div>
+      </div>
+    </>
+  );
+}
 function CourseCard({course,stages,stats,onOpen,onStart}){
   const cs=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
   const csKey=cs.map(s=>s.id).join(',');
@@ -10024,12 +10119,13 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
       <div style={{padding:"13px 14px 14px"}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
           <div style={{flex:1,minWidth:0,fontSize:16,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
+          {course.privacy==="private"&&<div style={{fontSize:11,fontWeight:600,color:C.muted,background:C.surface,borderRadius:6,padding:"2px 7px",flexShrink:0}}>Private</div>}
           <div style={{fontSize:11,fontWeight:600,color:modeInfo.color,background:`${modeInfo.color}15`,borderRadius:6,padding:"2px 7px",display:"flex",alignItems:"center",gap:4,flexShrink:0}}><modeInfo.Ic size={11} color={modeInfo.color}/>{modeInfo.label}</div>
         </div>
         <div style={{fontSize:12,color:C.muted,marginTop:4}}>{cs.length} stages · {formatDist(dist)}{fs?` · ${fs} feed stop${fs>1?"s":""}`:""}</div>
         <div style={{display:"flex",gap:8,marginTop:12}}>
           {box("Your best",st.mine!=null?formatTime(st.mine):<span style={{fontSize:13,fontWeight:600,color:C.mutedL}}>Not raced yet</span>)}
-          {st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
+          {course.privacy==="private"&&course.joinCode?box("Join code",<span style={{letterSpacing:1.5}}>{fmtCode(course.joinCode)}</span>):st.mine!=null?box("Your position",<>P{st.pos} <span style={{fontSize:12,fontWeight:600,color:C.muted}}>of {st.n}</span></>):box("Riders",st.n||0)}
         </div>
         <button className="tap" onClick={e=>{e.stopPropagation();onStart(course);}} style={{width:"100%",marginTop:12,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"12px 16px",color:C.text,fontSize:14,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
           <modeInfo.Ic size={16} color={C.blue}/>Start {modeInfo.label}
@@ -10979,11 +11075,12 @@ export default function App(){
   const [stagesReady,setStagesReady]=useState(false); // the feed waits for your stages so cards don't flash the old style first
   useEffect(()=>{if(stages!==SAMPLE_STAGES)setStagesReady(true);},[stages]);
   useEffect(()=>{const t=setTimeout(()=>setStagesReady(true),4000);return()=>clearTimeout(t);},[]);
-  const [courses,setCourses]=useState([]);   const [sheet,setSheet]=useState(null);
+  const [courses,setCourses]=useState([]);const pubCourses=useMemo(()=>courses.filter(c=>c.privacy!=="private"&&c.privacy!=="group"),[courses]);const privCourses=useMemo(()=>courses.filter(c=>c.privacy==="private"||c.privacy==="group"),[courses]);   const [sheet,setSheet]=useState(null);
   const [editingCourse,setEditingCourse]=useState(null);
   const [showCourseBuilder,setShowCourseBuilder]=useState(false);
   const [stagesFilter,setStagesFilter]=useState("all");
   const [coursesFilter,setCoursesFilter]=useState("stages");
+  const [courseVis,setCourseVis]=useState("public");const [showJoin,setShowJoin]=useState(false);
   const [openCourseId,setOpenCourseId]=useState(null);
   const [coursePageId,setCoursePageId]=useState(null);
   const [courseStats,setCourseStats]=useState({});
@@ -11184,7 +11281,7 @@ useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.e
   },[stageIdsKey,user,refreshTick]);
 
   
-    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],times:{},bestPerStage:{}})));});},[user,refreshTick]);
+    useEffect(()=>{if(!user)return;supabase.from('courses').select('*').then(({data})=>{if(data)setCourses(data.map(c=>({id:c.id,name:c.name,privacy:c.privacy,mode:c.mode,created_by:c.created_by,stageIds:c.stage_ids,feedStops:c.feed_stops||[],joinCode:c.join_code||null,eventDate:c.event_date||null,times:{},bestPerStage:{}})));});},[user,refreshTick]);
   const [courseResults,setCourseResults]=useState([]);    const [courseCRCount,setCourseCRCount]=useState(0);
   const [courseCRList,setCourseCRList]=useState([]);
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
@@ -11491,7 +11588,7 @@ if(showBikeSetup)return(
       <style>{STYLES}</style>
       <div style={{height:44,background:"#fff"}}/>
       <div style={{height:"calc(var(--app-h) - 44px)"}}>
-        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[]}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[]}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[]}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setTab("stages");}}}/>
+        <CourseBuilderSheet stages={stages} course={editingCourse} onClose={()=>{setShowCourseBuilder(false);setEditingCourse(null);}} onSave={async c=>{if(c.id&&courses.some(x=>x.id===c.id)){const{error}=await supabase.from('courses').update({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,feed_stops:c.feedStops||[]}).eq('id',c.id);if(error){alert(error.message);}else{setCourses(prev=>prev.map(x=>x.id===c.id?{...x,name:c.name,privacy:c.privacy,mode:c.mode,stageIds:c.stageIds,feedStops:c.feedStops||[]}:x));}setShowCourseBuilder(false);setEditingCourse(null);}else{const{data,error}=await supabase.from('courses').insert({name:c.name,privacy:c.privacy,mode:c.mode,stage_ids:c.stageIds,created_by:user.id,feed_stops:c.feedStops||[]}).select().single();if(!error){setCourses(prev=>[...prev,{...c,id:data.id,created_by:user.id,joinCode:data.join_code||null}]);if(c.privacy!=="private"&&window.confirm(`Share "${c.name}" to the feed?`)){logEvent(user.id,'course_created',`created a new course: ${c.name}`,null,{course_id:data.id}).then(()=>setRefreshTick(t=>t+1));}}setShowCourseBuilder(false);setCoursesFilter("courses");setCourseVis(c.privacy==="public"?"public":"private");setTab("stages");}}}/>
       </div>
     </div>
   );
@@ -11678,11 +11775,12 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {tab==="stages"&&(
         <div style={{height:"calc(var(--app-h) - env(safe-area-inset-top, 0px))",overflowY:"auto",paddingBottom:100}}>
                     <div style={{padding:"12px 16px 0",position:"sticky",top:0,background:"#fff",zIndex:5,paddingBottom:8,display:"flex",flexWrap:"wrap",alignItems:"center",columnGap:10}}>
-            <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,width:"100%",marginBottom:10}}>
+            <div style={coursesFilter==="courses"?{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,flex:1,minWidth:0,marginBottom:10}:{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,width:"100%",marginBottom:10}}>
               {[{val:"stages",label:"Stages"},{val:"courses",label:"Courses"}].map(t=>(
                 <button key={t.val} className="tap" onClick={()=>setCoursesFilter(t.val)} style={{flex:1,borderRadius:9,background:coursesFilter===t.val?"#fff":"none",border:"none",color:coursesFilter===t.val?C.text:"#7A7A78",fontSize:14,fontWeight:coursesFilter===t.val?600:500,boxShadow:coursesFilter===t.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{t.label}</button>
               ))}
             </div>
+{coursesFilter==="courses"&&<div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,flex:1,minWidth:0,marginBottom:10}}>{[{val:"public",label:"Public"},{val:"private",label:"Private"}].map(t=>(<button key={t.val} className="tap" onClick={()=>setCourseVis(t.val)} style={{flex:1,borderRadius:9,background:courseVis===t.val?"#fff":"none",border:"none",color:courseVis===t.val?C.text:"#7A7A78",fontSize:14,fontWeight:courseVis===t.val?600:500,boxShadow:courseVis===t.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{t.label}</button>))}</div>}
             {coursesFilter==="stages"&&<div style={{display:"flex",flex:1,minWidth:0,background:"#F0F0EE",borderRadius:11,padding:2,height:36}}>
               {[{val:"nearby",label:"Nearby",sub:"20mi",Ic:MapPinIcon},{val:"explore",label:"Explore",sub:"All",Ic:Icon.Globe}].map(p=>{
                 const on=proximityFilter===p.val;
@@ -11730,14 +11828,14 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                 <div style={{fontSize:22,fontWeight:800,color:C.text}}>Courses</div>
                   <button className="tap newPill" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"9px 14px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={17} color={C.blue}/>New</button>
               </div>
-              {courses.length===0?(
+              {courseVis==="private"&&<CoursesPrivateTop courses={privCourses} userId={user.id} onJoin={()=>setShowJoin(true)} onOpen={c=>setCoursePageId(c.id)}/>}{(courseVis==="private"?privCourses:pubCourses).length===0?(
                 <div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}>
                                     <div style={{width:64,height:64,borderRadius:"50%",background:`${C.blue}15`,display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 16px"}}><Icon.Flag size={28} color={C.blue}/></div>
                   <div style={{fontSize:16,fontWeight:600,color:C.text,marginBottom:6}}>No courses yet</div>
                   <div style={{fontSize:13,color:C.muted,marginBottom:20,lineHeight:1.5}}>Choose Race or Mashup mode when building</div>
                   <button className="tap" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:"12px 24px",color:C.blue,fontSize:14,fontWeight:600}}>Build Your First Course</button>
                 </div>
-                ):courses.map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
+                ):(courseVis==="private"?privCourses:pubCourses).map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
             </div>
           )}
         </div>
@@ -11753,6 +11851,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
 
 
       {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
+      {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
