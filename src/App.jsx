@@ -8644,7 +8644,15 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
   const [name,setName]=useState(course?.name||"");
   const [privacy,setPrivacy]=useState(course?.privacy==="group"?"private":(course?.privacy||"public"));
   const [eventDate,setEventDate]=useState(course?.eventDate||"");
-  const [selectedIds,setSelectedIds]=useState(course?.stageIds||[]);
+  const [len,setLen]=useState(course&&Array.isArray(course.days)&&course.days.length?"multi":"single");
+  const [days,setDays]=useState(course&&Array.isArray(course.days)&&course.days.length?course.days.map(d=>({date:d.date||"",ids:d.stageIds||[]})):[{date:"",ids:[]},{date:"",ids:[]}]);
+  const [activeDay,setActiveDay]=useState(0);
+  const [singleIds,setSingleIds]=useState(course&&!(Array.isArray(course.days)&&course.days.length)?(course.stageIds||[]):[]);
+  const pickRef=useRef(null);
+  const multi=len==="multi";
+  const selectedIds=multi?((days[activeDay]||{}).ids||[]):singleIds;
+  const setSelectedIds=fn=>multi?setDays(ds=>ds.map((d,i)=>i===activeDay?{...d,ids:typeof fn==="function"?fn(d.ids):fn}:d)):setSingleIds(fn);
+  const pickLen=v=>{if(v===len)return;if(v==="multi"){setPrivacy("private");setDays(ds=>ds.map((d,i)=>i===0&&!d.ids.length&&!d.date?{date:eventDate||"",ids:singleIds}:d));setActiveDay(0);}setLen(v);};
   const [mode,setMode]=useState(course?.mode||"race");
   const [pickMode,setPickMode]=useState("list");
   const [feedStops,setFeedStops]=useState(course?.feedStops||[]);
@@ -8653,7 +8661,9 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
   const moveUp=i=>{if(i===0)return;setSelectedIds(prev=>{const a=[...prev];[a[i-1],a[i]]=[a[i],a[i-1]];return a;});};
   const moveDown=i=>setSelectedIds(prev=>{if(i===prev.length-1)return prev;const a=[...prev];[a[i],a[i+1]]=[a[i+1],a[i]];return a;});
   const totalDist=selectedIds.reduce((acc,id)=>{const s=stages.find(x=>x.id===id);return s?acc+haversine(s.start,s.finish):acc;},0);
-  const canSave=name.trim()&&selectedIds.length>=2;
+  const allIds=multi?days.flatMap(d=>d.ids):selectedIds;
+  const sortedDays=[...days].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const canSave=name.trim()&&(multi?(days.every(d=>d.date&&d.ids.length>=1)&&new Set(allIds).size>=2):selectedIds.length>=2);
   const rootRef=useRef(null);
   useEffect(()=>{const hd=rootRef.current;const el=hd&&hd.parentElement,sc=hd&&hd.nextElementSibling;if(!el||!sc)return;let y0=0;const ts=e=>{y0=e.touches[0].clientY;};const tm=e=>{const t=e.target;if(t.closest&&t.closest('.mapboxgl-map'))return;const dy=e.touches[0].clientY-y0;if(!sc.contains(t)){e.preventDefault();return;}if((sc.scrollTop<=0&&dy>0)||(sc.scrollTop+sc.clientHeight>=sc.scrollHeight-1&&dy<0))e.preventDefault();};el.addEventListener('touchstart',ts,{passive:true});el.addEventListener('touchmove',tm,{passive:false});return()=>{el.removeEventListener('touchstart',ts);el.removeEventListener('touchmove',tm);};},[]);
 
@@ -8670,9 +8680,38 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
       <div style={{flex:1,overflowY:"auto",padding:"16px"}}>
 
         <input value={name} onChange={e=>setName(e.target.value)} placeholder="Course name e.g. Sunday Enduro" style={{width:"100%",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:20}}/>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Length</div>
+        <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,marginBottom:6}}>
+          {[{val:"single",label:"Single day"},{val:"multi",label:"Multi-day"}].map(p=>(
+            <button key={p.val} className="tap" onClick={()=>pickLen(p.val)} style={{flex:1,borderRadius:9,background:len===p.val?"#fff":"none",border:"none",color:len===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:len===p.val?600:500,boxShadow:len===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
+          ))}
+        </div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>{multi?"Several days, different stages each day. Day results plus an overall total.":"One set of stages, ridden in one go."}</div>
+        {multi&&(
+          <div style={{marginBottom:20}}>
+            <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Days</div>
+            {days.map((d,i)=>(
+              <div key={i} style={{border:`1.5px solid ${activeDay===i?C.blue:C.border}`,borderRadius:14,padding:12,marginBottom:10,background:"#fff"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:10}}>
+                  <div style={{fontSize:14,fontWeight:700,color:C.text,flex:1}}>Day {i+1}</div>
+                  <input type="date" value={d.date} min={new Date().toISOString().slice(0,10)} onChange={e=>{const v=e.target.value;setDays(ds=>ds.map((x,j)=>j===i?{...x,date:v}:x));}} style={{boxSizing:"border-box",minWidth:0,width:150,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"8px 10px",fontSize:13.5,color:C.text,background:C.surface}}/>
+                  {days.length>2&&<button className="tap" onClick={()=>{setDays(ds=>ds.filter((_,j)=>j!==i));setActiveDay(0);}} style={{width:28,height:28,borderRadius:6,background:C.surface,border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",color:C.muted,fontSize:15,flexShrink:0}}>×</button>}
+                </div>
+                {d.ids.map((id,j)=>{const st=stages.find(s=>s.id===id);return st?(
+                  <div key={id} style={{display:"flex",alignItems:"center",gap:10,padding:"5px 0"}}>
+                    <div style={{width:26,height:26,borderRadius:"50%",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",color:C.blue,fontSize:12,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{j+1}</div>
+                    <div style={{fontSize:13.5,fontWeight:500,color:C.text}}>{st.name}</div>
+                  </div>):null;})}
+                <button className="tap" onClick={()=>{setActiveDay(i);setTimeout(()=>{pickRef.current&&pickRef.current.scrollIntoView({behavior:"smooth",block:"start"});},60);}} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:10,fontSize:13.5,fontWeight:700,color:C.text,marginTop:d.ids.length?6:0}}><span style={{color:C.blue,fontSize:17,lineHeight:1}}>+</span>{d.ids.length?"Edit stages":"Add stages"}</button>
+              </div>
+            ))}
+            {days.length<7&&<button className="tap" onClick={()=>{setDays(ds=>[...ds,{date:"",ids:[]}]);setActiveDay(days.length);}} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:11,fontSize:14,fontWeight:700,color:C.text}}><span style={{color:C.blue,fontSize:18,lineHeight:1}}>+</span>Add day</button>}
+            <div ref={pickRef}/>
+          </div>
+        )}
 
-        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Course Mode</div>
-        <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:20}}>
+        {!multi&&<div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:10}}>Course Mode</div>}
+        <div style={{display:multi?"none":"flex",flexDirection:"column",gap:8,marginBottom:20}}>
           {COURSE_MODES.map(m=>(
             <button key={m.id} className="tap" onClick={()=>setMode(m.id)} style={{display:"flex",alignItems:"flex-start",gap:12,background:mode===m.id?`${C.blue}10`:C.surface,border:`1.5px solid ${mode===m.id?C.blue:C.border}`,borderRadius:14,padding:"14px 16px",textAlign:"left",transition:"all 0.15s"}}>
               <div style={{width:24,flexShrink:0,display:"flex",alignItems:"center"}}><m.Ic size={20} color={mode===m.id?C.blue:C.muted}/></div>
@@ -8686,7 +8725,7 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
         </div>
 
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-          <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Select Stages ({selectedIds.length} selected)</div>
+          <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>{multi?`Day ${activeDay+1} stages`:"Select Stages"} ({selectedIds.length} selected)</div>
           <div style={{display:"flex",background:C.surface,borderRadius:8,padding:2}}>
             {["list","map"].map(m=>(
               <button key={m} className="tap" onClick={()=>setPickMode(m)} style={{padding:"5px 10px",borderRadius:6,background:pickMode===m?"#fff":"none",border:"none",fontSize:11,fontWeight:pickMode===m?600:400,color:pickMode===m?C.text:C.muted,boxShadow:pickMode===m?"0 1px 3px rgba(0,0,0,0.1)":"none"}}>{m==="list"?"List":"Map"}</button>
@@ -8760,22 +8799,22 @@ function CourseBuilderSheet({stages,course,onClose,onSave}){
           </div>
         )}
 
-        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Date · optional</div>
-        <input type="date" value={eventDate} min={new Date().toISOString().slice(0,10)} onChange={e=>setEventDate(e.target.value)} style={{width:"100%",boxSizing:"border-box",display:"block",minWidth:0,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"12px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:6}}/>
-        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>Add a date and it shows under Planned, and mates can add it to their calendar.</div>
+        {!multi&&<div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Date · optional</div>}
+        {!multi&&<input type="date" value={eventDate} min={new Date().toISOString().slice(0,10)} onChange={e=>setEventDate(e.target.value)} style={{width:"100%",boxSizing:"border-box",display:"block",minWidth:0,border:`1.5px solid ${C.border}`,borderRadius:10,padding:"12px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:6}}/>}
+        {!multi&&<div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:20}}>Add a date and it shows under Planned, and mates can add it to their calendar.</div>}
         <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:6}}>Who can join</div>
-        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:8}}>{privacy==="private"?"Only people with your join code can see it. The code is made when you create it.":"Shows in Courses for everyone."}</div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.4,marginBottom:8}}>{privacy==="private"?(multi?"Multi-day events are private for now. ":"")+"Only people with your join code can see it. The code is made when you create it.":"Shows in Courses for everyone."}</div>
         <div style={{display:"flex",background:"#F0F0EE",borderRadius:12,padding:3,height:40,marginBottom:20}}>
           {[{val:"public",label:"Public"},{val:"private",label:"Private"}].map(p=>(
-            <button key={p.val} className="tap" onClick={()=>setPrivacy(p.val)} style={{flex:1,borderRadius:9,background:privacy===p.val?"#fff":"none",border:"none",color:privacy===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:privacy===p.val?600:500,boxShadow:privacy===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
+            <button key={p.val} className="tap" onClick={()=>{if(multi&&p.val==="public")return;setPrivacy(p.val);}} style={{opacity:multi&&p.val==="public"?0.4:1,flex:1,borderRadius:9,background:privacy===p.val?"#fff":"none",border:"none",color:privacy===p.val?C.text:"#7A7A78",fontSize:14,fontWeight:privacy===p.val?600:500,boxShadow:privacy===p.val?"0 1px 3px rgba(0,0,0,0.12)":"none",transition:"all 0.15s"}}>{p.label}</button>
           ))}
         </div>
 
       </div>
 
       <div style={{padding:"12px 16px",borderTop:`1px solid ${C.border}`,flexShrink:0}}>
-        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:selectedIds,privacy,eventDate:eventDate||null,mode,times:{},bestPerStage:{},feedStops:feedStops.map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
-          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}course`):"Select at least 2 stages"}
+        <button className="tap" onClick={()=>canSave&&onSave({id:course?.id||Date.now(),name:name.trim(),stageIds:multi?[...new Set(allIds)]:selectedIds,privacy:multi?"private":privacy,eventDate:multi?((sortedDays[0]||{}).date||null):(eventDate||null),days:multi?sortedDays.map(d=>({date:d.date,stageIds:d.ids})):null,mode:multi?"race":mode,times:{},bestPerStage:{},feedStops:(multi?[]:feedStops).map(f=>({...f,to:feedStopLeg(f,selectedIds.map(id=>stages.find(x=>x.id===id)).filter(Boolean))}))})} style={{width:"100%",background:canSave?"rgba(250,250,248,0.95)":C.surface,border:`1.5px solid ${canSave?"#E2E2DE":C.border}`,borderRadius:14,boxShadow:canSave?"0 2px 8px rgba(0,0,0,0.06)":"none",padding:15,color:canSave?C.text:C.muted,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+          {canSave?(course?"Save Changes":`Create ${privacy==="private"?"private ":""}${multi?"event":"course"}`):(multi?"Add a date and stages to every day":"Select at least 2 stages")}
         </button>
       </div>
     </div>
