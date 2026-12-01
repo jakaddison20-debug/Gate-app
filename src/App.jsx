@@ -124,11 +124,11 @@ function stageLineNear(line,pos,prevAlong){
     const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy,len=Math.sqrt(l2);
     const t=l2?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/l2)):0;
     const x=ax+t*dx,y=ay+t*dy;
-    segs.push({d:Math.sqrt(x*x+y*y),along:acc+len*t,pt:{lat:a.lat+(b.lat-a.lat)*t,lng:a.lng+(b.lng-a.lng)*t}});
+    segs.push({d:Math.sqrt(x*x+y*y),along:acc+len*t,t,pt:{lat:a.lat+(b.lat-a.lat)*t,lng:a.lng+(b.lng-a.lng)*t}});
     acc+=len;
   }
   const bestD=Math.min(...segs.map(s=>s.d));
-  const cand=segs.filter(s=>s.d<=bestD+10);
+  const best=segs.find(s=>s.d===bestD);const cand=segs.filter(s=>s===best||(s.d<=bestD+10&&s.t>0&&s.t<1)); // only real crossings of another part of the line (hairpins), not the ends of the next bit of line
   const pick=prevAlong==null?cand.reduce((p,s)=>s.d<p.d?s:p):cand.reduce((p,s)=>Math.abs(s.along-prevAlong)<Math.abs(p.along-prevAlong)?s:p);
   return{...pick,total:acc};
 }
@@ -155,7 +155,7 @@ function guideTone(f,ms,at){
 function guideSay(text){try{if(!window.speechSynthesis)return;const u=new SpeechSynthesisUtterance(text);u.lang="en-GB";u.rate=1.05;window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
 function guideOffAlert(){guideTone(440,160);guideTone(440,160,0.24);setTimeout(()=>guideSay("Off the stage"),520);}
 function guideBackAlert(){guideTone(1320,180);}
-function RaceGuideMap({stage,guide}){
+function RaceGuideMap({stage,guide,ghostMeta}){
   const box=useRef(null),map=useRef(null),mk=useRef({}),ready=useRef(false),gRef=useRef(guide);
   gRef.current=guide;
   const line=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
@@ -165,6 +165,7 @@ function RaceGuideMap({stage,guide}){
     const m=map.current,g=gRef.current,M=mk.current;if(!ready.current||!m||!M.me)return;
     if(!g||!g.pos){M.me.getElement().style.display="none";return;}
     M.me.setLngLat([g.pos.lng,g.pos.lat]);M.me.getElement().style.display="block";
+    if(M.ghost){if(g.ghost&&g.ghost.pos){M.ghost.setLngLat([g.ghost.pos.lng,g.ghost.pos.lat]);M.ghost.getElement().style.display="flex";}else M.ghost.getElement().style.display="none";}
     if(m.getSource('g-done'))m.getSource('g-done').setData(g.along>1?{type:'Feature',geometry:{type:'LineString',coordinates:stageLineSlice(line,g.along)}}:none);
     if(g.off){M.leave.setLngLat([g.off.at.lng,g.off.at.lat]);M.leave.getElement().style.display="block";if(m.getSource('g-off'))m.getSource('g-off').setData({type:'Feature',geometry:{type:'LineString',coordinates:[[g.pos.lng,g.pos.lat],[g.off.at.lng,g.off.at.lat]]}});}
     else{M.leave.getElement().style.display="none";if(m.getSource('g-off'))m.getSource('g-off').setData(none);}
@@ -190,6 +191,7 @@ function RaceGuideMap({stage,guide}){
         mk.current.start=new mb.Marker({element:dot(`width:16px;height:16px;border-radius:50%;background:${col};border:3px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.3);`)}).setLngLat(ll[0]).addTo(m);
         mk.current.finish=new mb.Marker({element:dot('width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid #1A1A1A;box-shadow:0 1px 3px rgba(0,0,0,0.3);')}).setLngLat(ll[ll.length-1]).addTo(m);
         mk.current.leave=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;border:3px solid #DC2626;background:rgba(255,255,255,0.6);display:none;')}).setLngLat(ll[0]).addTo(m);
+        if(ghostMeta){const L=GHOST_LOOK[ghostMeta.kind]||GHOST_LOOK.riv;const el=dot(`width:24px;height:24px;border-radius:50%;background:${ghostMeta.kind==="goal"?"#fff":L.col};border:3px solid ${L.ring};opacity:0.85;display:none;color:#fff;font:800 9px Inter,sans-serif;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.3);`);el.textContent=ghostMeta.kind==="goal"?"":(ghostMeta.ini||"");if(ghostMeta.kind==="goal")el.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7C3AED" stroke-width="2.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>';mk.current.ghost=new mb.Marker({element:el}).setLngLat(ll[0]).addTo(m);}
         mk.current.me=new mb.Marker({element:dot('width:18px;height:18px;border-radius:50%;background:#2563EB;border:3.5px solid #fff;box-shadow:0 0 0 12px rgba(37,99,235,0.18);display:none;')}).setLngLat(ll[0]).addTo(m);
         const lats=line.map(c=>c.lat),lngs=line.map(c=>c.lng);
         m.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],{padding:{top:52,bottom:24,left:28,right:28},duration:0});
@@ -207,12 +209,213 @@ function RaceGuideMap({stage,guide}){
     <div style={{position:"relative",margin:"0 16px",height:"min(250px, 30vh)",borderRadius:18,overflow:"hidden",border:`2px solid ${off?"#F87171":"rgba(255,255,255,0.12)"}`,background:C.mapBase,flexShrink:0}}>
       <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
       <div ref={box} style={{width:"100%",height:"100%"}}/>
+      {ghostMeta&&!off&&!back&&<div style={{position:"absolute",top:10,right:10,display:"inline-flex",alignItems:"center",gap:6,background:"rgba(255,255,255,0.94)",color:C.text,borderRadius:999,padding:"4px 10px 4px 4px",fontSize:12,fontWeight:700,boxShadow:"0 2px 8px rgba(0,0,0,0.18)",maxWidth:"55%"}}><span style={{width:22,height:22,borderRadius:"50%",background:ghostMeta.kind==="goal"?"#fff":(GHOST_LOOK[ghostMeta.kind]||GHOST_LOOK.riv).col,boxShadow:`0 0 0 2px ${(GHOST_LOOK[ghostMeta.kind]||GHOST_LOOK.riv).ring}`,display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:8.5,fontWeight:800,flexShrink:0}}>{ghostMeta.kind==="goal"?<TargetIcon size={15}/>:ghostMeta.ini}</span><span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{ghostMeta.who} · {formatTime(ghostMeta.ms)}</span></div>}
       {off?banner("#DC2626",ic(<><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></>),"Off the stage",`${Math.round(off.d)} m off the line · head back to the red circle`)
       :back?banner("#16A34A",ic(<path d="M5 12l5 5 9-10"/>),"Back on the stage",toGo?`Keep going · ${toGo} to go`:"Keep going")
       :<div style={{position:"absolute",top:10,left:10,display:"inline-flex",alignItems:"center",gap:6,background:"rgba(255,255,255,0.94)",color:C.text,borderRadius:999,padding:"6px 11px",fontSize:13,fontWeight:800,boxShadow:"0 2px 8px rgba(0,0,0,0.18)",fontVariantNumeric:"tabular-nums"}}>{toGo?<>{toGo} <span style={{fontWeight:600,color:C.muted}}>to go</span></>:<span style={{fontWeight:600,color:C.muted}}>Finding you…</span>}</div>}
     </div>
     {off&&<div style={{position:"fixed",inset:0,pointerEvents:"none",zIndex:101,boxShadow:"inset 0 0 0 6px rgba(220,38,38,0.85)"}}/>}
   </>);
+}
+// ---- Ghost racing + goal times ----
+// ghost = {kind:'rec'|'pb'|'goal'|'riv', who, ini, ms (time to race), srcMs (time of the saved run), points:[[t,lat,lng],...]}
+function ghostTrack(gh,line){
+  if(!gh||!line||line.length<2||!gh.ms)return null;
+  const total=stageLineNear(line,line[line.length-1],null).total;
+  let ts=[0],al=[0];
+  if(Array.isArray(gh.points)&&gh.points.length>=5){
+    let prev=null,best=0;
+    gh.points.forEach(p=>{
+      const n=stageLineNear(line,{lat:p[1],lng:p[2]},prev);if(!n)return;
+      if(n.d>40)return; // GPS wander off the line: skip
+      prev=n.along;best=Math.max(best,n.along);
+      if(p[0]>ts[ts.length-1]){ts.push(p[0]);al.push(best);}
+    });
+    const end=gh.srcMs||gh.ms;
+    if(end>ts[ts.length-1]){ts.push(end);al.push(total);}else{al[al.length-1]=total;}
+    const k=gh.srcMs?gh.ms/gh.srcMs:1; // goal: your PB run sped up/slowed down to the goal time
+    if(k!==1)ts=ts.map(t=>t*k);
+  }else{ts.push(gh.ms);al.push(total);} // no saved run: steady pace
+  return{ts,al,total};
+}
+function ghostAlongAt(gt,t){
+  const{ts,al}=gt;if(t<=0)return 0;if(t>=ts[ts.length-1])return gt.total;
+  let i=1;while(i<ts.length&&ts[i]<t)i++;
+  const f=(t-ts[i-1])/Math.max(1,ts[i]-ts[i-1]);return al[i-1]+(al[i]-al[i-1])*f;
+}
+function ghostTimeAt(gt,a){
+  const{ts,al}=gt;if(a<=0)return 0;if(a>=gt.total)return ts[ts.length-1];
+  let i=1;while(i<al.length&&al[i]<a)i++;if(i>=al.length)return ts[ts.length-1];
+  const f=(a-al[i-1])/Math.max(0.01,al[i]-al[i-1]);return ts[i-1]+(ts[i]-ts[i-1])*f;
+}
+const GHOST_LOOK={rec:{col:"#0F766E",ring:"#C9A227",short:"the record"},pb:{col:"#2563EB",ring:"#2563EB",short:"your PB"},goal:{col:"#7C3AED",ring:"#7C3AED",short:"your goal"},riv:{col:"#B45309",ring:"#B45309",short:null}};
+const ghostShort=g=>g.kind==="riv"?g.who:GHOST_LOOK[g.kind].short;
+const initials=n=>String(n||"R").split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join("");
+const TargetIcon=({size=22,color="#7C3AED"})=><svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill={color}/></svg>;
+const GhostIcon=({size=22,color="#15803D"})=><svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round"><path d="M5 21V10a7 7 0 0 1 14 0v11l-2.3-1.6L14.3 21 12 19.4 9.7 21l-2.4-1.6z"/><circle cx="9.5" cy="10.5" r="1" fill={color}/><circle cx="14.5" cy="10.5" r="1" fill={color}/></svg>;
+async function loadBestTrace(stageId,userId){
+  try{const{data}=await supabase.from('run_traces').select('time_ms,points').eq('user_id',userId).eq('stage_id',String(stageId)).maybeSingle();return data||null;}catch(e){return null;}
+}
+// "Race against" sheet: record / PB / goal / rival / no ghost
+function GhostPicker({stage,user,lb,myAttempts,goalMs,onPick,onClose}){
+  const others=(lb||[]).filter(e=>e.user_id!==user.id);
+  const recE=(lb||[])[0]||null;
+  const pbMs=myAttempts&&myAttempts.length?Math.min(...myAttempts.map(a=>a.time_ms)):null;
+  const pbDate=pbMs!=null?(myAttempts.find(a=>a.time_ms===pbMs)||{}).created_at:null;
+  const myPos=(lb||[]).findIndex(e=>e.user_id===user.id);
+  const defRiv=myPos>0?(lb[myPos-1].user_id!==user.id?lb[myPos-1]:null):others[0]||null;
+  const [rivId,setRivId]=useState(defRiv?defRiv.user_id:null);
+  const [choosingRiv,setChoosingRiv]=useState(false);
+  const recIsMe=!!(recE&&recE.user_id===user.id);
+  const [sel,setSel]=useState(recE&&!recIsMe?"rec":pbMs!=null?"pb":recE?"rec":"none");
+  const [busy,setBusy]=useState(false);
+  const riv=others.find(e=>e.user_id===rivId)||null;
+  const day=d=>d?new Date(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}):"";
+  const go=async()=>{
+    if(sel==="none"){onPick(null);return;}
+    setBusy(true);
+    let g=null;
+    if(sel==="rec"&&recE){const tr=await loadBestTrace(stage.id,recE.user_id);g={kind:"rec",who:recIsMe?"You":recE.name,ini:recIsMe?"ME":initials(recE.name),ms:recE.time,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+    else if(sel==="pb"&&pbMs!=null){const tr=await loadBestTrace(stage.id,user.id);g={kind:"pb",who:"Your PB",ini:"PB",ms:pbMs,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+    else if(sel==="goal"&&goalMs){const tr=pbMs!=null?await loadBestTrace(stage.id,user.id):null;g={kind:"goal",who:`Goal ${formatTime(goalMs)}`,ini:"",ms:goalMs,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+    else if(sel==="riv"&&riv){const tr=await loadBestTrace(stage.id,riv.user_id);g={kind:"riv",who:riv.name,ini:initials(riv.name),ms:riv.time,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+    setBusy(false);onPick(g);
+  };
+  const row=(key,icon,title,sub,time,disabled,onTap)=>(
+    <div key={key} className="tap" onClick={()=>{if(disabled)return;if(onTap)onTap();else setSel(key);}} style={{display:"flex",alignItems:"center",gap:12,padding:12,border:`1.5px solid ${sel===key?C.blue:C.border}`,background:sel===key?"#F5F8FF":"#fff",borderRadius:14,marginBottom:8,opacity:disabled?0.45:1,cursor:disabled?"default":"pointer"}}>
+      {icon}
+      <div style={{flex:1,minWidth:0}}><div style={{fontSize:14.5,fontWeight:700,color:C.text,display:"flex",alignItems:"center",gap:5}}>{title}</div><div style={{fontSize:12,color:C.muted,marginTop:1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{sub}</div></div>
+      {time&&<div style={{fontSize:15,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{time}</div>}
+    </div>
+  );
+  const dot=(bg,ring,content)=><div style={{width:40,height:40,borderRadius:"50%",background:bg,boxShadow:ring?`0 0 0 3px ${ring}`:"none",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:12,fontWeight:800,flexShrink:0}}>{content}</div>;
+  return(
+    <div onClick={onClose} style={{position:"fixed",inset:0,zIndex:9000,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"flex-end"}}>
+      <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxHeight:"85vh",overflowY:"auto",background:"#fff",borderRadius:"24px 24px 0 0",padding:"12px 16px calc(env(safe-area-inset-bottom,0px) + 24px)"}}>
+        <div style={{width:36,height:5,borderRadius:3,background:"#DADAD6",margin:"0 auto 14px"}}/>
+        {!choosingRiv?<>
+          <div style={{fontSize:19,fontWeight:800,color:C.text}}>Race against</div>
+          <div style={{fontSize:13,color:C.muted,margin:"4px 0 14px"}}>A ghost rides the stage with you, so you can see live if you're up or down.</div>
+          {recE&&row("rec",dot(GHOST_LOOK.rec.col,GHOST_LOOK.rec.ring,recIsMe?"ME":initials(recE.name)),<>The record <GoldCrown size={13}/></>,`${recIsMe?"You":recE.name} · ${recE.date||""}`,formatTime(recE.time))}
+          {row("pb",dot(GHOST_LOOK.pb.col,null,"PB"),"Your PB",pbMs!=null?day(pbDate):"Ride it once to race your PB",pbMs!=null?formatTime(pbMs):null,pbMs==null)}
+          {row("goal",dot("#F3F0FF",null,<TargetIcon size={24}/>),"Your goal",goalMs?`Goal ${formatTime(goalMs)}`:"Set a goal on the stage page first",goalMs?formatTime(goalMs):null,!goalMs)}
+          {others.length>0&&row("riv",dot(GHOST_LOOK.riv.col,null,riv?initials(riv.name):"?"),"A rival",riv?`${riv.name} · tap to change`:"Pick a rider",riv?formatTime(riv.time):null,false,()=>{if(sel==="riv")setChoosingRiv(true);else{setSel("riv");if(!riv)setChoosingRiv(true);}})}
+          <div className="tap" onClick={()=>setSel("none")} style={{textAlign:"center",fontSize:13,fontWeight:sel==="none"?800:600,color:sel==="none"?C.blue:C.muted,margin:"6px 0 10px",cursor:"pointer"}}>No ghost</div>
+          <button className="tap" disabled={busy} onClick={go} style={{width:"100%",border:"none",borderRadius:14,padding:15,background:C.blue,color:"#fff",fontSize:15,fontWeight:800,opacity:busy?0.7:1}}>{busy?"Loading the ghost…":"Next: get to the start"}</button>
+        </>:<>
+          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}><button className="tap" onClick={()=>setChoosingRiv(false)} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:14,fontWeight:600}}>← Back</button><div style={{fontSize:17,fontWeight:800,color:C.text}}>Pick a rival</div></div>
+          {others.map(e=><div key={e.user_id} className="tap" onClick={()=>{setRivId(e.user_id);setSel("riv");setChoosingRiv(false);}} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 12px",border:`1px solid ${rivId===e.user_id?C.blue:C.border}`,borderRadius:10,marginBottom:6,cursor:"pointer"}}>
+            <div style={{width:30}}><PositionBadge pos={e.pos} size={28}/></div><Avatar size={32} url={e.avatarUrl}/>
+            <div style={{flex:1,minWidth:0,fontSize:13.5,fontWeight:600,color:C.text}}>{e.name}</div>
+            <div style={{fontSize:15,fontWeight:700,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(e.time)}</div>
+          </div>)}
+        </>}
+      </div>
+    </div>
+  );
+}
+// Goal card on the stage page
+function StageGoalCard({stage,user,lb,myAttempts,onGoal}){
+  const [goal,setGoal]=useState(undefined); // undefined = loading, null = none
+  const [edit,setEdit]=useState(false);
+  const [custom,setCustom]=useState("");
+  useEffect(()=>{
+    let off=false;setGoal(undefined);
+    if(!user)return;
+    supabase.from('stage_goals').select('goal_ms').eq('user_id',user.id).eq('stage_id',String(stage.id)).maybeSingle().then(({data})=>{if(!off){const g=data?data.goal_ms:null;setGoal(g);onGoal&&onGoal(g);}},()=>{if(!off)setGoal(null);});
+    return()=>{off=true;};
+  },[stage.id,user&&user.id]);
+  const runs=myAttempts||[];
+  const pb=runs.length?Math.min(...runs.map(a=>a.time_ms)):null;
+  const first=runs.length?runs[0].time_ms:null;
+  const others=(lb||[]).filter(e=>e.user_id!==user.id);
+  const rec=(lb||[])[0]||null;
+  const sugg=[];
+  if(pb!=null)sugg.push({l:"Beat your PB",ms:Math.floor((pb-500)/100)*100});
+  const third=(lb||[])[2];if(third&&third.user_id!==user.id&&(pb==null||third.time<pb))sugg.push({l:"Top 3",ms:third.time-10});
+  if(rec&&rec.user_id!==user.id)sugg.push({l:"The record",ms:rec.time-10});
+  const save=async ms=>{
+    if(!ms||ms<1000)return;
+    setGoal(ms);onGoal&&onGoal(ms);setEdit(false);
+    await supabase.from('stage_goals').upsert({user_id:user.id,stage_id:String(stage.id),goal_ms:ms,updated_at:new Date().toISOString()},{onConflict:'user_id,stage_id'});
+  };
+  const clear=async()=>{setGoal(null);onGoal&&onGoal(null);setEdit(false);await supabase.from('stage_goals').delete().eq('user_id',user.id).eq('stage_id',String(stage.id));};
+  const parse=s=>{const m=String(s).trim().match(/^(?:(\d+):)?(\d{1,2})(?:\.(\d{1,2}))?$/);if(!m)return null;return((+(m[1]||0))*60+(+m[2]))*1000+(m[3]?+(m[3].padEnd(2,"0"))*10:0);};
+  if(goal===undefined)return null;
+  const hit=goal&&pb!=null&&pb<=goal;
+  const toGo=goal&&pb!=null?(pb-goal)/1000:null;
+  const posIf=goal?others.filter(e=>e.time<goal).length+1:null;
+  const sub=!goal?"Pick a time to chase on this stage":hit?"Goal smashed. Set a new one?":toGo!=null?`${toGo.toFixed(2)} s to go`:"Ride it to start chasing it";
+  const pct=(goal&&first!=null&&pb!=null&&first>goal)?Math.max(0,Math.min(1,(first-pb)/(first-goal))):hit?1:0;
+  return(
+    <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:16,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+      <div style={{display:"flex",alignItems:"center",gap:16,padding:"18px 16px"}}>
+        <div style={{width:56,height:56,borderRadius:16,background:"#fff",border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><TargetIcon size={28}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:16,fontWeight:700,color:C.text}}>Your goal</div>
+          <div style={{fontSize:13,color:C.muted,marginTop:2}}>{goal&&<b style={{color:C.text}}>{formatTime(goal)} · </b>}{sub}</div>
+        </div>
+        <button className="tap" onClick={()=>setEdit(e=>!e)} style={{background:"none",border:"none",padding:0,color:C.blue,fontSize:13,fontWeight:700}}>{edit?"Close":goal?"Edit":"Set"}</button>
+      </div>
+      {(goal||edit)&&<div style={{background:"#fff",borderTop:`1px solid ${C.border}`,padding:"14px 16px"}}>
+        {edit?<>
+          <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:8}}>Pick a goal</div>
+          {sugg.map(s=><div key={s.l} className="tap" onClick={()=>save(s.ms)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"11px 12px",border:`1px solid ${C.border}`,borderRadius:10,marginBottom:6,cursor:"pointer"}}><span style={{fontSize:13.5,fontWeight:600,color:C.text}}>{s.l}</span><span style={{fontSize:15,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(s.ms)}</span></div>)}
+          <div style={{display:"flex",gap:8,marginTop:4}}>
+            <input value={custom} onChange={e=>setCustom(e.target.value)} placeholder="Your own, e.g. 1:00.00" inputMode="decimal" style={{flex:1,minWidth:0,border:`1px solid ${C.border}`,borderRadius:10,padding:"11px 12px",fontSize:14,fontFamily:"inherit"}}/>
+            <button className="tap" onClick={()=>{const ms=parse(custom);if(ms)save(ms);}} style={{border:"none",borderRadius:10,padding:"0 16px",background:C.blue,color:"#fff",fontSize:14,fontWeight:700}}>Save</button>
+          </div>
+          {goal&&<button className="tap" onClick={clear} style={{display:"block",margin:"10px auto 0",background:"none",border:"none",color:C.red,fontSize:13,fontWeight:600}}>Remove goal</button>}
+        </>:<>
+          {first!=null&&<>
+            <div style={{position:"relative",height:8,borderRadius:4,background:"#ECECEA",margin:"10px 0 6px"}}>
+              <div style={{position:"absolute",left:0,top:0,bottom:0,width:`${pct*100}%`,borderRadius:4,background:"linear-gradient(90deg,#C4B5FD,#7C3AED)"}}/>
+              {[[0,"#AEB2B8"],[pct,C.blue],[1,"#7C3AED"]].map(([p,c],i)=><div key={i} style={{position:"absolute",top:-5,left:`calc(${p*100}% - 9px)`,width:18,height:18,borderRadius:"50%",background:c,border:"3px solid #fff",boxShadow:"0 1px 4px rgba(0,0,0,0.25)"}}/>)}
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:11,fontWeight:600}}><span style={{color:C.muted}}>First run {formatTime(first)}</span><span style={{color:C.blue}}>PB {formatTime(pb)}</span><span style={{color:"#7C3AED"}}>Goal {formatTime(goal)}</span></div>
+          </>}
+          <div style={{marginTop:12,fontSize:12.5,color:"#4A4A4A",lineHeight:1.4,background:"#F7F7F5",border:"1px solid #EFEFEC",borderRadius:10,padding:"10px 12px"}}>
+            {first!=null&&pb!=null&&first>pb?`You've taken ${((first-pb)/1000).toFixed(1)} s off since your first run. `:""}
+            {posIf===1?"Hitting it would beat the record.":`Hitting it would put you P${posIf} on the leaderboard.`} Race it as a ghost from Race Stage.
+          </div>
+        </>}
+      </div>}
+    </div>
+  );
+}
+// Finish screen: how you did against the ghost
+function GhostResult({gh,total,gaps}){
+  const d=total-gh.ms,up=d<0;
+  const L=GHOST_LOOK[gh.kind];
+  let title,sub,col,bg,bd,icon;
+  if(up&&gh.kind==="rec"&&gh.who!=="You"){title=`You beat ${gh.who}`;sub=`${(Math.abs(d)/1000).toFixed(2)} s faster than the old record. The crown is yours.`;col="#92400E";bg="#FFFBEB";bd="#F5E3A3";icon=<GoldCrown size={26}/>;}
+  else if(up&&gh.kind==="goal"){title="Goal smashed";sub=`${(Math.abs(d)/1000).toFixed(2)} s under your goal. Set a new one?`;col="#6D28D9";bg="#F5F3FF";bd="#DDD6FE";icon=<TargetIcon size={26} color="#6D28D9"/>;}
+  else if(up){title=`You beat ${gh.kind==="pb"?"your PB":gh.kind==="rec"?"your record":gh.who}`;sub=`${(Math.abs(d)/1000).toFixed(2)} s ahead at the finish.`;col="#15803D";bg="#F0FDF4";bd="#BBF7D0";icon=<GhostIcon size={26} color="#15803D"/>;}
+  else{
+    const lastAhead=(gaps||[]).filter(x=>x.g<0).pop();
+    title=`${(d/1000).toFixed(2)} s ${gh.kind==="goal"?"off your goal":`behind ${gh.kind==="pb"?"your PB":gh.kind==="rec"&&gh.who==="You"?"your record":gh.who}`}`;
+    sub=lastAhead&&gaps.length?`You were ahead until about ${formatDist(Math.max(10,Math.round((gaps[gaps.length-1].a-lastAhead.a)/10)*10))} from the end.`:"Have another go.";
+    col="#4A4A4A";bg="#F7F7F5";bd=C.border;icon=<GhostIcon size={26} color={C.muted}/>;
+  }
+  const g=(gaps||[]).filter(x=>x.a>15);
+  let chart=null;
+  if(g.length>=4){
+    const W=350,H=70,maxA=g[g.length-1].a||1,maxG=Math.max(1000,...g.map(x=>Math.abs(x.g)));
+    const pts=g.map(x=>`${(x.a/maxA*W).toFixed(1)},${(H/2+x.g/maxG*(H/2-4)).toFixed(1)}`).join(" ");
+    chart=<>
+      <div style={{fontSize:13,fontWeight:600,color:C.text,margin:"16px 0 6px",textAlign:"left"}}>Gap to the ghost along the stage</div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block"}}><line x1="0" y1={H/2} x2={W} y2={H/2} stroke="#E6E6E6" strokeWidth="1.5" strokeDasharray="4 4"/><polyline points={pts} fill="none" stroke={up?C.green:C.red} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      <div style={{display:"flex",justifyContent:"space-between",fontSize:10.5,color:"#9A9A98",marginTop:2}}><span>Start</span><span>ahead ↑ · behind ↓</span><span>Finish</span></div>
+    </>;
+  }
+  return(
+    <div style={{textAlign:"left",margin:"16px 0 4px"}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,borderRadius:16,padding:14,border:`1px solid ${bd}`,background:bg,color:col}}>
+        {icon}<div style={{flex:1}}><div style={{fontSize:15,fontWeight:800}}>{title}</div><div style={{fontSize:12.5,marginTop:2}}>{sub}</div></div>
+      </div>
+      {chart}
+    </div>
+  );
 }
 function stageRemainingM(line,pos){
   if(!line||line.length<2)return null;
@@ -2679,6 +2882,8 @@ const [rank,setRank]=useState({total:0,myPos:0});
     const [lbPeriod,setLbPeriod]=useState("all");
     const [lbCat,setLbCat]=useState("all");
 const [myAttempts,setMyAttempts]=useState([]);
+const [ghostPick,setGhostPick]=useState(false);
+const [goalMs,setGoalMs]=useState(null);
 const {wet:wetDays,toggle:toggleWetDay}=useWetDays(user);
 const [editingName,setEditingName]=useState(false);
 const [nameVal,setNameVal]=useState(stage.name);
@@ -2796,6 +3001,7 @@ if(lbFiltered){
     
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
+            {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myAttempts} onGoal={setGoalMs}/>}
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
@@ -2805,7 +3011,8 @@ if(lbFiltered){
 <StageImprovementCard myAttempts={myAttempts}/>
 <div style={{padding:"16px 16px 0"}}>
         
-                <button className="tap" onClick={onRace} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
+                <button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
+        {ghostPick&&user&&<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myAttempts} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>}
         {isCreator&&onDelete&&<button className="tap" onClick={()=>onDelete(stage.id)} style={{width:"100%",background:"none",border:"none",padding:"8px 0 12px",color:C.red,fontSize:13,fontWeight:600}}>Delete stage</button>}
 
                 <button className="tap" style={{width:"100%",height:38,background:"#fff",border:`1px solid ${C.border}`,borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",gap:7,boxShadow:"0 1px 2px rgba(0,0,0,0.04)",marginTop:8}}>
@@ -8673,6 +8880,7 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
   const total=splits.reduce((a,s)=>a+s.time,0);
   const prevTotal=totalStages>1?(base.courseBest===undefined?null:base.courseBest):(base.stageBest[splits[0].stageId]??null);
   const delta=prevTotal===null?null:total-prevTotal;
+  const gh=totalStages===1&&course.ghost?course.ghost:null; // ghost racing
   const anyRecord=splits.some(s=>stageOutcome(base,s.stageId,s.time).record);
   const kind=anyRecord?'record':(delta!==null&&delta<0?'pb':null);
   const col=delta===null?C.text:(delta<0?C.green:C.red);
@@ -8688,7 +8896,8 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
       <div style={{padding:"24px 20px 0",textAlign:"center",borderTop:`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`}}>
         <div style={{fontSize:12,color:C.muted,fontWeight:600,letterSpacing:1,marginBottom:6}}>TOTAL TIME</div>
         <div style={{fontSize:52,fontWeight:800,color:col,fontVariantNumeric:"tabular-nums",lineHeight:1.1}}>{formatTime(total)}</div>
-        <RaceDeltaPill delta={delta} vs={prevTotal===null?"First run on this course":`vs your best ${formatTime(prevTotal)}`}/>
+        {gh?<RaceDeltaPill delta={total-gh.ms} vs={`vs ${gh.kind==="goal"?"your goal":gh.kind==="pb"?"your best":gh.who} ${formatTime(gh.ms)}`}/>:<RaceDeltaPill delta={delta} vs={prevTotal===null?"First run on this course":`vs your best ${formatTime(prevTotal)}`}/>}
+        {gh&&<GhostResult gh={gh} total={total} gaps={splits[0]&&splits[0].ghostGaps}/>}
         <div style={{fontSize:13,color:C.muted,margin:"14px 0 20px"}}>{dist} timed</div>
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
@@ -8777,6 +8986,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const handRef=useRef(null); // "Finish here": saves the run, only set when it's allowed
   const [hand,setHand]=useState(null); // {ok,msg,ms} for the Finish here button
   const [guide,setGuide]=useState(null); // stage guide: where you are on the stage line, off the stage or not
+  const gapSeriesRef=useRef([]); // ghost racing: gap to the ghost along the stage, for the finish screen
   const [handAsk,setHandAsk]=useState(null); // time shown in the "Save this run?" sheet
   const traceRef=useRef([]);
     const [introDist,setIntroDist]=useState(null);
@@ -8914,7 +9124,7 @@ const startCountdown=(crossTs=null)=>{endLeg(crossTs||Date.now());playBeep(880,1
 playBeep(440,250);
 clearInterval(timerRef.current);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=null;
 const finalTime=Math.round(crossTs?Math.max(0,crossTs-startTimeRef.current):timerMsRef.current);  
-const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})()};
+const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})(),ghostGaps:gapSeriesRef.current.slice()};
 setSplits(prev=>[...prev,newSplit]);
 // Mashup: update best per stage
 if(isMashup){
@@ -8941,6 +9151,9 @@ if(saveTime&&!isPractice){
   const line=currentStage.line_coords||currentStage.lineCoords||null;
   const tracker=makeGateTracker(gate,FINISH_GATE_RADIUS,lineDirAt(line,gate));
   setGuide(null);
+  const gh=(totalStages===1&&course.ghost)?course.ghost:null;
+  const gtk=gh?ghostTrack(gh,line):null; // ghost racing
+  gapSeriesRef.current=[];const gSaid={half:false,end:false};
   let prev=null,near=null,done=false,id=null;
   const gs={fixes:0,rough:0,junk:0,closest:null,lastTs:null};
   let lastMoveTs=Date.now(),nearMv=null; // last time you were moving, and your closest moving point to the finish
@@ -8957,7 +9170,20 @@ if(saveTime&&!isPractice){
     else if(now-gLastAlert>=GUIDE_REPEAT_MS){gLastAlert=now;guideOffAlert();}
     if(n.d<=GUIDE_OFF_M){gAlong=n.along;gOnPt=n.pt;}
     const al=gAlong===null?0:gAlong;
-    setGuide({pos:{lat:loc.lat,lng:loc.lng},along:al,rem:Math.max(0,n.total-al),off:gOff?{d:n.d,at:gOff.at}:null,back:now<gBackUntil});
+    let gst=null;
+    if(gtk){
+      const el=loc.ts-startTimeRef.current;
+      const ga=ghostAlongAt(gtk,el),gp=stageLineSlice(line,ga).slice(-1)[0];
+      gst={pos:{lat:gp[1],lng:gp[0]},gap:null};
+      if(al>15&&!gOff){
+        const gap=el-ghostTimeAt(gtk,al);gst.gap=gap;
+        const ser=gapSeriesRef.current;if(!ser.length||al-ser[ser.length-1].a>=5)ser.push({a:Math.round(al),g:Math.round(gap)});
+        const say=()=>guideSay(`${gap<0?"Up":"Down"} ${Math.abs(gap/1000).toFixed(1)} seconds`);
+        if(!gSaid.half&&al>=0.5*n.total){gSaid.half=true;say();}
+        else if(!gSaid.end&&al>=0.85*n.total){gSaid.end=true;say();}
+      }
+    }
+    setGuide({pos:{lat:loc.lat,lng:loc.lng},along:al,rem:Math.max(0,n.total-al),off:gOff?{d:n.d,at:gOff.at}:null,back:now<gBackUntil,ghost:gst});
   };
   const handState=()=>{
     if(done)return;
@@ -9317,11 +9543,12 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
           </div>
           <div style={{display:"flex",gap:6}}>{courseStages.map((_,i)=><div key={i} style={{width:8,height:8,borderRadius:"50%",background:i<stageIndex?"#16A34A":i===stageIndex?"white":"rgba(255,255,255,0.2)"}}/>)}</div>
         </div>
-        <RaceGuideMap stage={currentStage} guide={guide}/>
+        <RaceGuideMap stage={currentStage} guide={guide} ghostMeta={totalStages===1&&course.ghost?course.ghost:null}/>
         <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
           {isPractice&&<div style={{fontSize:12,color:"rgba(255,255,255,0.5)",marginBottom:8,fontWeight:600}}>NOT TIMED — JUST RIDE</div>}
           <div style={{fontSize:11,fontWeight:600,color:"rgba(255,255,255,0.4)",letterSpacing:3,marginBottom:10}}>{isPractice?"PRACTICE TIME":"ELAPSED"}</div>
           <div style={{fontSize:60,fontWeight:800,color:isPractice?"rgba(255,255,255,0.5)":"white",fontVariantNumeric:"tabular-nums",letterSpacing:-2}}>{formatTime(timerMs)}</div>
+          {totalStages===1&&course.ghost&&guide&&guide.ghost&&guide.ghost.gap!=null&&(()=>{const gp=guide.ghost.gap,upG=gp<0,cg=upG?"#22C55E":"#F87171";return <div style={{marginTop:14,display:"inline-flex",alignItems:"center",gap:8,borderRadius:999,padding:"8px 14px",fontSize:20,fontWeight:800,fontVariantNumeric:"tabular-nums",background:upG?"rgba(34,197,94,0.16)":"rgba(248,113,113,0.16)",color:cg}}><svg width="13" height="13" viewBox="0 0 12 12"><polygon points={upG?"1,3 11,3 6,10":"1,9 11,9 6,2"} fill={cg}/></svg>{upG?"−":"+"}{(Math.abs(gp)/1000).toFixed(2)}s<span style={{fontSize:12.5,fontWeight:600,opacity:0.85}}>{upG?"ahead of ":"behind "}{ghostShort(course.ghost)}</span></div>;})()}
           {isMashup&&bestPerStage[currentStage.id]&&<div style={{marginTop:16,fontSize:13,color:"rgba(255,255,255,0.5)"}}>Best: {formatTime(bestPerStage[currentStage.id])}</div>}
           {!isPractice&&splits.length>0&&<div style={{marginTop:8,fontSize:13,color:"rgba(255,255,255,0.4)"}}>Running total: {formatTime(splits.reduce((a,s)=>a+s.time,0)+timerMs)}</div>}
           <div style={{marginTop:14,display:"flex",alignItems:"center",gap:8}}>
@@ -10339,10 +10566,12 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"raceday-1",
-  title:"Race day update",
-  sub:"Everything you need for a full day of racing.",
+  id:"ghost-1",
+  title:"Ghost racing",
+  sub:"Race the record live, set goal times, plus the race day update.",
   items:[
+    {k:"ghost",t:"Ghost racing",s:"Race the stage record, your PB, your goal or a rival, and see live if you're up or down"},
+    {k:"target",t:"Goal times",s:"Set a time to chase on any stage and see where it would put you"},
     {k:"flag",t:"Race day results",s:"Podium, stage positions and a share image after every race"},
     {k:"map",t:"Stage guide",s:"Live map on the race screen, and an alert if you go off the stage"},
     {k:"cloud",t:"Trail conditions",s:"Dry, damp or wet for every stage, 7 days ahead"},
@@ -10356,6 +10585,8 @@ function WnIcon({k}){
   if(k==="flag")return <svg {...p}><path d="M4 22V4"/><path d="M4 4h13l-2.5 4.5L17 13H4"/></svg>;
   if(k==="cloud")return <svg {...p}><path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z"/></svg>;
   if(k==="signal")return <svg {...p}><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><circle cx="12" cy="20" r="1"/></svg>;
+  if(k==="ghost")return <svg {...p}><path d="M5 21V11a7 7 0 0 1 14 0v10l-2.4-1.8-2.3 1.8-2.3-1.8-2.3 1.8-2.3-1.8z"/><circle cx="9.5" cy="11" r=".9" fill={C.blue}/><circle cx="14.5" cy="11" r=".9" fill={C.blue}/></svg>;
+  if(k==="target")return <svg {...p}><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill={C.blue}/></svg>;
   if(k==="cal")return <svg {...p}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>;
   return <svg {...p}><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>;
 }
@@ -11126,7 +11357,7 @@ if(showBikeSetup)return(
             ))}
           </div>
                     {selectedStage&&sheet!=='sections'&&(
-            <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.3)",zIndex:39}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)}onRace={()=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{}});setSelectedStage(null);}}
+            <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.3)",zIndex:39}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)}onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}}
 onDelete={deleteStage} onOpenSections={()=>setSheet('sections')}
 user={user}
 onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
@@ -11217,7 +11448,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;return <CoursePage course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
-      <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={()=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{}});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
+      <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
       )}    
 
 
