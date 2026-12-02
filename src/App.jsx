@@ -3409,7 +3409,7 @@ function TallDiamond({color,size=20,halo=false}){
 function MapPinIcon({size=16,color="#1A1A1A"}){
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/></svg>;
 }
-function SegmentRow({stage,onPress}){
+function SegmentRow({stage,onPress,saved,onSave}){
   const dist=haversine(stage.start,stage.finish);
   const dcolor=(DIFFICULTIES.find(d=>d.val===stage.difficulty)||DIFFICULTIES[0]).color;
   const privIcon=stage.privacy==="public"?<Icon.Globe size={12} color={C.mutedL}/>:stage.privacy==="group"?<Icon.Users size={12} color={C.mutedL}/>:<Icon.Lock size={12} color={C.mutedL}/>;
@@ -3424,12 +3424,47 @@ function SegmentRow({stage,onPress}){
         <div style={{display:"flex",alignItems:"center",gap:5,marginTop:3,fontSize:12.5,color:"#7A7A78"}}>{privIcon}<span>{formatDist(dist)}</span></div>
       </div>
       <div style={{textAlign:"right",flexShrink:0}}>
-        {stage.time?<div style={{fontSize:16,fontWeight:700,letterSpacing:-0.2,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(stage.time)}</div>:<div style={{fontSize:13,color:C.mutedL}}>—</div>}
-        <div style={{fontSize:11,color:"#A0A09E",marginTop:2}}>best</div>
+        {stage.time?<div style={{fontSize:16,fontWeight:700,letterSpacing:-0.2,color:C.text,fontVariantNumeric:"tabular-nums"}}>{formatTime(stage.time)}</div>:onSave?<span role="button" aria-label={saved?"Remove from To ride":"Add to To ride"} onClick={e=>{e.stopPropagation();onSave(stage);}} style={{width:40,height:40,marginRight:-8,display:"flex",alignItems:"center",justifyContent:"center"}}><BookmarkIcon on={saved} size={22}/></span>:<div style={{fontSize:13,color:C.mutedL}}>—</div>}
+        {(stage.time||!onSave)&&<div style={{fontSize:11,color:"#A0A09E",marginTop:2}}>best</div>}
       </div>
       <Icon.ChevronRight size={16} color={C.mutedL}/>
     </button>
   );
+}
+// ---------- To ride list: bookmark stages you want to ride ----------
+function BookmarkIcon({on,size=22}){return <svg width={size} height={size} viewBox="0 0 24 24" fill={on?C.blue:"none"} stroke={on?C.blue:"#8A8A88"} strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V20.5L12 16.4 5.5 20.5V4.5a1 1 0 0 1 1-1z"/></svg>;}
+const TR_COND={dry:["#15803D","Dry"],damp:["#B45309","Damp"],wet:["#DC2626","Wet"]};
+function ToRideSheet({stages,userPos,units,onClose,onToggle,onOpen}){
+  const {conds}=useStageConds(stages,true);
+  const away=s=>{const m=haversine(userPos,s.start);return units==="imperial"?(m/1609.344).toFixed(1)+" mi away":(m/1000).toFixed(1)+" km away";};
+  const list=[...stages].sort((a,b)=>haversine(userPos,a.start)-haversine(userPos,b.start));
+  return <>
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.32)",zIndex:9000}} onClick={onClose}/>
+    <div className="slide-up" style={{position:"fixed",left:0,right:0,bottom:0,top:"calc(env(safe-area-inset-top, 0px) + 54px)",background:"#fff",borderRadius:"24px 24px 0 0",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)",zIndex:9001,display:"flex",flexDirection:"column"}}>
+      <div style={{flexShrink:0,display:"flex",alignItems:"center",justifyContent:"space-between",padding:"20px 17px 4px"}}>
+        <div><div style={{fontSize:22,fontWeight:800,letterSpacing:-0.3,color:C.text}}>To ride</div><div style={{fontSize:13.5,color:"#8A8A88",marginTop:3}}>{list.length?`${list.length} stage${list.length===1?"":"s"} · nearest first`:"Stages you want to ride"}</div></div>
+        <button className="tap" onClick={onClose} aria-label="Close" style={{width:34,height:34,borderRadius:17,background:C.surface,border:"none",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#555" strokeWidth="1.9" strokeLinecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      </div>
+      <div style={{flex:1,overflowY:"auto",padding:"10px 0 24px"}}>
+        {list.length===0?<div style={{padding:"56px 36px",textAlign:"center",color:C.muted,fontSize:14,lineHeight:1.5}}><div style={{width:58,height:58,borderRadius:18,background:C.surface,display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 14px"}}><BookmarkIcon size={28}/></div><div style={{fontSize:17,fontWeight:700,color:C.text,marginBottom:5}}>Nothing saved yet</div>Tap the bookmark on any stage you haven't ridden and it lands here.</div>
+        :list.map(s=>{
+          const dcolor=(DIFFICULTIES.find(d=>d.val===s.difficulty)||DIFFICULTIES[0]).color,c=TR_COND[conds[s.id]];
+          return <div key={s.id} className="tap segrow" role="button" onClick={()=>onOpen(s)} style={{position:"relative",display:"flex",alignItems:"center",gap:14,padding:"14px 16px",background:"white"}}>
+            <div style={{position:"absolute",left:76,right:16,bottom:0,height:1,background:"#EDEDEA"}}/>
+            <div style={{position:"relative",width:46,height:46,flexShrink:0}}>
+              <div style={{width:46,height:46,borderRadius:14,background:"#fff",border:"1px solid #E4E4E1",boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon.Lightning size={21} color={C.blue}/></div>
+              <div style={{position:"absolute",right:-5,bottom:-7,display:"flex"}}><TallDiamond color={dcolor} size={20} halo/></div>
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:15.5,fontWeight:650,letterSpacing:-0.15,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.name}</div>
+              <div style={{display:"flex",alignItems:"center",gap:5,marginTop:3,fontSize:12.5,color:"#7A7A78",whiteSpace:"nowrap"}}>{c&&<><span style={{width:7,height:7,borderRadius:4,background:c[0],flexShrink:0}}/><span style={{color:c[0],fontWeight:600}}>{c[1]}</span><span>·</span></>}<span>{away(s)} · {formatDist(haversine(s.start,s.finish))}</span></div>
+            </div>
+            <button className="tap" aria-label="Remove from To ride" onClick={e=>{e.stopPropagation();onToggle(s);}} style={{width:40,height:40,flexShrink:0,marginRight:-8,background:"none",border:"none",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><BookmarkIcon on size={22}/></button>
+            <Icon.ChevronRight size={16} color={C.mutedL}/>
+          </div>;})}
+      </div>
+    </div>
+  </>;
 }
 function PositionBadge({pos,size=32}){const crownColor=pos===1?"#C9A227":pos===2?"#AEB2B8":pos===3?"#AD8158":null;return(<div style={{display:"flex",flexDirection:"column",alignItems:"center"}}>{crownColor&&<svg width={size*0.5} height={size*0.4} viewBox="0 0 24 20" style={{marginBottom:-size*0.06}}><path d="M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z" fill={crownColor} stroke={crownColor} strokeLinejoin="round" strokeWidth="1"/><rect x="3" y="17" width="17" height="2.6" rx="1" fill={crownColor}/></svg>}<span style={{fontSize:size*0.44,fontWeight:800,color:C.text,letterSpacing:-0.5}}>P{pos}</span></div>);}
 const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"blue2",label:"Double blue",color:"#2563EC"},{val:"red",label:"Red",color:C.red},{val:"red2",label:"Double red",color:"#DC2627"},{val:"black",label:"Black",color:"#1A1A1A"},{val:"black2",label:"Double black",color:"#1A1A1B"}];
@@ -11777,6 +11812,25 @@ const [diffFilter,setDiffFilter]=useState({});
 const [mf,setMf]=useState(MF_DEFAULT);
 const mfCond=useStageConds(stages,mf.cond!=='any');
 const [sortMode,setSortMode]=useState('popular');
+const [toRide,setToRide]=useState({});
+const [showToRide,setShowToRide]=useState(false);
+const [trMsg,setTrMsg]=useState("");
+useEffect(()=>{
+  if(!user)return;
+  let off=false;
+  supabase.from('to_ride').select('stage_id').eq('user_id',user.id).then(({data,error})=>{if(off||error||!data)return;const o={};data.forEach(r=>{o[String(r.stage_id)]=true;});setToRide(o);});
+  return()=>{off=true;};
+},[user&&user.id]);
+const trFlash=m=>{setTrMsg(m);clearTimeout(window.__trT);window.__trT=setTimeout(()=>setTrMsg(""),1600);};
+const toggleToRide=async s=>{
+  if(!user||!s)return;
+  const id=String(s.id),had=!!toRide[id];
+  setToRide(o=>{const n={...o};if(had)delete n[id];else n[id]=true;return n;});
+  trFlash(had?"Removed from To ride":"Added to To ride");
+  const r=had?await supabase.from('to_ride').delete().eq('user_id',user.id).eq('stage_id',id):await supabase.from('to_ride').upsert({user_id:user.id,stage_id:id},{onConflict:'user_id,stage_id'});
+  if(r&&r.error){setToRide(o=>{const n={...o};if(had)n[id]=true;else delete n[id];return n;});trFlash("Couldn't save, try again");}
+};
+const toRideStages=stages.filter(s=>toRide[String(s.id)]&&!s.time);
 const [stageRides,setStageRides]=useState({});
 useEffect(()=>{
   if(!user||!stageIdsKey)return;
@@ -12201,6 +12255,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
               })}
             </div>}
 {coursesFilter==="stages"&&<div style={{flexShrink:0,paddingLeft:10,borderLeft:"1px solid #E4E4E1",height:36,display:"flex",alignItems:"center"}}><MapFilters inline diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} count={filteredStages.length} units={settings.units} cst={mfCond.st}/></div>}
+            {coursesFilter==="stages"&&<button className="tap" onClick={()=>setShowToRide(true)} aria-label="To ride" style={{position:"relative",flexShrink:0,width:38,height:38,borderRadius:19,background:"#fff",border:"1px solid #E4E4E1",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><BookmarkIcon on={toRideStages.length>0} size={20}/>{toRideStages.length>0&&<span style={{position:"absolute",right:-5,top:-6,minWidth:18,height:18,boxSizing:"content-box",borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px",border:"2px solid #fff"}}>{toRideStages.length}</span>}</button>}
 {coursesFilter==="stages"&&<MfChips diff={diffFilter} setDiff={setDiffFilter} mf={mf} setMf={setMf} units={settings.units}/>}
           </div>
                 {coursesFilter==="stages"&&popularStages.length>0&&(
@@ -12226,7 +12281,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
               <button className="tap" onClick={()=>setSortMode(m=>m==='popular'?'closest':'popular')} style={{background:"none",border:"none",padding:0,fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:3,height:30}}>{sortMode==='popular'?'Popular':'Closest'}<Icon.ChevronDown size={14} color={C.muted}/></button>
             </div>
           )}
-          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{mfActiveCount(diffFilter,mf)>0?"No stages match your filters":proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{mfActiveCount(diffFilter,mf)===0&&proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}{mfActiveCount(diffFilter,mf)>0&&<button className="tap" onClick={()=>{setDiffFilter({});setMf(MF_DEFAULT);}} style={{marginTop:14,background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"10px 18px",fontSize:14,fontWeight:700}}>Reset filters</button>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
+          {coursesFilter==="stages"&&(filteredStages.length===0?<div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}><Icon.Lightning size={36} color={C.mutedL}/><div style={{fontSize:15,fontWeight:500,marginBottom:4,marginTop:12}}>{mfActiveCount(diffFilter,mf)>0?"No stages match your filters":proximityFilter==="nearby"?"No stages nearby":"No stages"}</div>{mfActiveCount(diffFilter,mf)===0&&proximityFilter==="nearby"&&<div style={{fontSize:13,color:C.mutedL,marginBottom:16}}>Try Explore to see stages further afield</div>}{mfActiveCount(diffFilter,mf)>0&&<button className="tap" onClick={()=>{setDiffFilter({});setMf(MF_DEFAULT);}} style={{marginTop:14,background:C.blue,color:"#fff",border:"none",borderRadius:12,padding:"10px 18px",fontSize:14,fontWeight:700}}>Reset filters</button>}</div>:filteredStages.map(s=><SegmentRow key={s.id} stage={s} userId={user.id} saved={!!toRide[String(s.id)]} onSave={toggleToRide} onPress={s=>{setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>))}
 
 
           {coursesFilter==="courses"&&(
@@ -12260,6 +12315,8 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;const PageC=pc.days&&pc.days.length>1?EventPage:CoursePage;return <PageC course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,days:Array.isArray(r.days)?r.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
       {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
+      {showToRide&&tab==="stages"&&<ToRideSheet stages={toRideStages} userPos={userPos} units={settings.units} onClose={()=>setShowToRide(false)} onToggle={toggleToRide} onOpen={s=>{setShowToRide(false);setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>}
+      {trMsg&&tab==="stages"&&<div style={{position:"fixed",left:"50%",bottom:showToRide?30:86,transform:"translateX(-50%)",zIndex:9100,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"10px 14px",fontSize:13,fontWeight:600,color:C.text,whiteSpace:"nowrap"}}>{trMsg}</div>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
