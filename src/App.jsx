@@ -2083,7 +2083,85 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   );
 }
 
+// Time delta share card (story size, 1080 x 1920): speed of both runs + the gap chart
+async function drawDeltaImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('TIME DELTA',P,384);sp(0);
+  const dcol=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]),dsz=96;
+  ctx.fillStyle=C.text;ctx.font=`800 108px ${F}`;sp(-2);
+  const nm=fit(d.name,W-P*2-dsz-60);ctx.fillText(nm,P,452);const nw=ctx.measureText(nm).width;sp(0);
+  const dx=P+nw+30,dy=458;ctx.fillStyle=dcol.color;ctx.beginPath();ctx.moveTo(dx+dsz*0.41,dy);ctx.lineTo(dx+dsz*0.82,dy+dsz/2);ctx.lineTo(dx+dsz*0.41,dy+dsz);ctx.lineTo(dx,dy+dsz/2);ctx.closePath();ctx.fill();
+  ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(`${formatDist(d.len)} · ${dcol.label}`,P,586);
+  let hs=68;ctx.font=`800 ${hs}px ${F}`;sp(-1.5);while(hs>40&&ctx.measureText(d.headline).width>W-P*2){hs-=2;ctx.font=`800 ${hs}px ${F}`;}
+  ctx.fillStyle=d.tone==="ahead"?C.green:d.tone==="behind"?C.red:C.muted;ctx.fillText(d.headline,P,664);sp(0);
+  const row=(y,col,label,time)=>{
+    ctx.fillStyle=col;rrect(ctx,P,y+29,60,12,6);ctx.fill();
+    ctx.fillStyle=C.text;ctx.font=`600 46px ${F}`;ctx.fillText(fit(label,520),P+84,y+10);
+    ctx.textAlign='right';ctx.font=`800 56px ${F}`;sp(-1);ctx.fillText(time,W-P,y+4);sp(0);ctx.textAlign='left';
+  };
+  row(770,C.blue,d.youLabel,d.youTime);row(850,'#1A1A1A',d.otherLabel,d.otherTime);
+  const PW=W-P*2,PH=290;
+  const panel=(py,title,right)=>{
+    rrect(ctx,P,py,PW,PH,44);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=3;ctx.stroke();
+    ctx.textBaseline='alphabetic';ctx.fillStyle=C.muted;ctx.font=`700 30px ${F}`;sp(4);ctx.fillText(fit(title,right?520:800),P+40,py+58);sp(0);
+    if(right){ctx.textAlign='right';ctx.font=`500 30px ${F}`;ctx.fillText(right,P+PW-40,py+58);ctx.textAlign='left';}
+  };
+  const grid=(x0,x1,y,label,dash)=>{
+    ctx.save();ctx.strokeStyle=dash?'#D9D9D5':'#CFCFCB';ctx.lineWidth=2;ctx.lineCap='round';if(dash)ctx.setLineDash([3,9]);
+    ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.restore();
+    ctx.fillStyle='#9A9A98';ctx.font=`400 26px ${F}`;ctx.textAlign='right';ctx.fillText(String(label),x0-16,y+9);ctx.textAlign='left';
+  };
+  const line=(arr,x0,x1,y0,y1,mn,mx,col)=>{
+    ctx.strokeStyle=col;ctx.lineWidth=8;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();
+    arr.forEach((v,i)=>{const x=x0+i/(arr.length-1)*(x1-x0),y=y1-(v-mn)/(mx-mn)*(y1-y0);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  };
+  let py=950;panel(py,`SPEED (${d.spdUnit})`);
+  let x0=P+84,x1=P+PW-30,y0=py+96,y1=py+PH-34;
+  const sc=niceCeil(Math.max(...d.mine,...d.theirs,1),3);
+  [0,...sc.ticks].forEach(v=>grid(x0,x1,y1-(v/sc.max)*(y1-y0),v,v>0));
+  line(d.theirs,x0,x1,y0,y1,0,sc.max,'#1A1A1A');line(d.mine,x0,x1,y0,y1,0,sc.max,C.blue);
+  py=1262;panel(py,`GAP TO ${String(d.gapTitle).toUpperCase()}`,"up = you're ahead");
+  x0=P+84;x1=P+PW-30;y0=py+96;y1=py+PH-64;
+  let ma=0;d.gap.forEach(v=>{ma=Math.max(ma,Math.abs(v));});const mx=Math.max(1,Math.ceil(ma+0.2)),mn=-mx;
+  [-mx,0,mx].forEach(v=>grid(x0,x1,y1-(v-mn)/(mx-mn)*(y1-y0),v,v!==0));
+  const zy=y1-(0-mn)/(mx-mn)*(y1-y0);
+  const gp=()=>{ctx.beginPath();d.gap.forEach((v,i)=>{const x=x0+i/(d.gap.length-1)*(x1-x0),y=y1-(v-mn)/(mx-mn)*(y1-y0);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.lineTo(x1,zy);ctx.lineTo(x0,zy);ctx.closePath();};
+  ctx.save();ctx.beginPath();ctx.rect(x0,y0-20,x1-x0,zy-(y0-20));ctx.clip();gp();ctx.fillStyle='rgba(21,128,61,0.22)';ctx.fill();ctx.restore();
+  ctx.save();ctx.beginPath();ctx.rect(x0,zy,x1-x0,y1+20-zy);ctx.clip();gp();ctx.fillStyle='rgba(220,38,38,0.2)';ctx.fill();ctx.restore();
+  line(d.gap,x0,x1,y0,y1,mn,mx,C.green);
+  const L=d.distTotal,tk=(f)=>Math.round(L*f/10)*10;
+  ctx.fillStyle='#9A9A98';ctx.font=`400 26px ${F}`;
+  ctx.textAlign='left';ctx.fillText('0',x0,py+PH-14-20);
+  ctx.textAlign='center';ctx.fillText(String(tk(0.35)),x0+0.35*(x1-x0),py+PH-14-20);ctx.fillText(String(tk(0.65)),x0+0.65*(x1-x0),py+PH-14-20);
+  ctx.textAlign='right';ctx.fillText(`${Math.round(L)} ${d.distUnit}`,x1,py+PH-14-20);ctx.textAlign='left';
+  ctx.textBaseline='top';
+  ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';
+  const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;
+  const fx0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,fx0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,fx0+aw,1612);
+  return cv;
+}
+async function shareDeltaImage(d){
+  const cv=await drawDeltaImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-time-delta.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My Rivl time delta'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-time-delta.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
 function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
+  const [sharing,setSharing]=useState(false);
   const [open,setOpen]=useState(false);
   const [mode,setMode]=useState("me");           // "me" = your own runs, "lb" = the leaderboard
   const [runSel,setRunSel]=useState(null);        // created_at of the past run you picked (null = none)
@@ -2180,6 +2258,28 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
     {mineSrc&&mineSrc.fb&&note(`Your best time here is from before speed data was saved, so the chart uses your ${formatTime(mineSrc.t)} run.`)}{mode==="lb"&&theirProf&&riderTr&&riderTr.fb&&note(`${target.name}'s best time is from before speed data was saved, so the chart uses their ${formatTime(riderTr.time_ms)} run.`)}{otherTime!==null&&!theirProf&&note(mode==="me"?"No speed data was saved for that run, so only yours is shown.":`No speed data for ${target.name}'s best run yet, so only yours is shown.`)}
   </>;
 
+  const shareDelta=async()=>{
+    if(sharing||!mineProf||!theirProf||delta===null)return;
+    setSharing(true);
+    try{
+      const imperial=units==="imperial",k=imperial?2.23694:3.6;
+      const first=mode==="lb"?String(target.name).split(" ")[0]:phrase;
+      await shareDeltaImage({
+        name:stage.name,diff:stage.difficulty||"blue",len:stageLengthM(stage),
+        date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
+        headline:level?`Level with ${first}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${first}`,
+        tone:level?"level":ahead?"ahead":"behind",
+        youLabel:mode==="lb"?"You":`You · ${new Date(latest.created_at).toDateString()===new Date().toDateString()?"today":runLabel(latest)}`,
+        otherLabel:mode==="lb"?target.name:(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`),
+        youTime:formatTime(youTime),otherTime:formatTime(otherTime),
+        gapTitle:mode==="lb"?target.name:(selRun===pbRun?"your PB":`your ${runLabel(selRun)} run`),
+        mine:mineProf.speeds.map(v=>v*k),theirs:theirProf.speeds.map(v=>v*k),
+        gap:mineProf.times.map((t,i)=>(theirProf.times[i]-t)/1000),
+        spdUnit:imperial?"MPH":"KM/H",distTotal:mineProf.total*(imperial?3.28084:1),distUnit:imperial?"ft":"m"
+      });
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
   const others=runs.slice().reverse().filter(a=>a!==latest&&a!==pbRun);
   const scrollBox=(count,children)=>(
     <div style={{position:"relative",marginTop:8}}>
@@ -2224,7 +2324,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
               <button key={v} className="tap" onClick={()=>setMode(v)} style={{flex:1,padding:"6px 10px",borderRadius:6,background:mode===v?"#fff":"none",border:"none",fontSize:12,fontWeight:mode===v?600:400,color:mode===v?C.text:C.muted,boxShadow:mode===v?"0 1px 3px rgba(0,0,0,0.1)":"none"}}>{l}</button>
             ))}
           </div>
-          {headline}
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><div style={{flex:1,minWidth:0}}>{headline}</div>{delta!==null&&mineProf&&theirProf&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,marginTop:8,height:34,display:"flex",alignItems:"center",gap:6,padding:"0 12px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}</div>
           <div style={{fontSize:12,color:C.muted,marginTop:4,lineHeight:1.45}}>{blurb}</div>
           {picker}
           {chart}
