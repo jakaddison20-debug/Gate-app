@@ -2568,7 +2568,15 @@ function calcImprovementWeek(runs,now=new Date()){
     {mode:'week',prevLong:'last week',curLong:'this week',prevShort:'Last wk',curShort:'This wk',inPrev:'last week',inCur:'this week'});
 }
 // mode 'month' or 'week' forces one. No mode = month if you have it, otherwise the weekly one.
-function calcImprovement(runs,now=new Date(),mode){
+function calcImprovement(runs){
+  if(!runs||runs.length<5)return null;
+  const s=runs.slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const latest=s.slice(-3),earlier=s.slice(Math.max(0,s.length-8),s.length-3);
+  const im=impBuild(earlier,latest,{mode:'runs',prevLong:'earlier',curLong:'latest',prevShort:'Earlier',curShort:'Latest',inPrev:'before',inCur:'lately'});
+  if(im){im.sub=`Latest 3 vs ${earlier.length} before`;im.desc=`Latest 3 runs vs the ${earlier.length} before`;im.total=s.length;}
+  return im;
+}
+function calcImprovementOld(runs,now=new Date(),mode){
   if(!runs)return null;
   if(mode==='month')return calcImprovementMonth(runs,now);
   if(mode==='week')return calcImprovementWeek(runs,now);
@@ -2585,9 +2593,9 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
     const nCur=myAttempts.filter(r=>monthIndex(r.created_at)===cur).length,nPrev=myAttempts.filter(r=>monthIndex(r.created_at)===prev).length;
     return(
       <InsightTile
-        open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub="Needs 2+ runs in each of the last 2 weeks"
+        open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={`Needs 5 runs · you have ${myAttempts.length}`}
         ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}>
-        <div style={{fontSize:12,color:C.muted,lineHeight:1.5}}>Ride this stage at least twice in each of the last 2 weeks to see how your average run is changing.</div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.5}}>Ride this stage {Math.max(0,5-myAttempts.length)} more time{5-myAttempts.length===1?"":"s"} to see how your latest runs compare with your earlier ones.</div><div style={{height:8,borderRadius:4,background:"#E6E6E6",marginTop:12,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100,myAttempts.length/5*100)}%`,background:C.blue,borderRadius:4}}/></div><div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:C.muted,marginTop:6}}><span>{myAttempts.length} of 5 runs</span><span>{Math.max(0,5-myAttempts.length)} to go</span></div>
       </InsightTile>
     );
   }
@@ -2600,7 +2608,7 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
   const ticks=[lo,(lo+hi)/2,hi];
   const xa=xs(im.prevAvg),xb=xs(im.curAvg);
   const bestDrop=(Math.min(...im.prevRuns.map(r=>r.time_ms))-Math.min(...im.curRuns.map(r=>r.time_ms)))/1000;
-  const tip=`You rode ${im.curCount} times ${im.inCur} against ${im.prevCount} ${im.inPrev}, and your best ${bestDrop>=0?'dropped by ':'is '}${Math.abs(bestDrop).toFixed(1)}s${bestDrop>=0?'.':' slower.'}`;
+  const tip=`You've got ${im.total} runs on this stage, and your best ${bestDrop>=0?'dropped by ':'is '}${Math.abs(bestDrop).toFixed(1)}s${bestDrop>=0?'.':' slower.'}`;
   const card=(name,avg,best,count)=>(
     <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}>
       <MiniLabel>{name.toUpperCase()}</MiniLabel>
@@ -2611,16 +2619,16 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
   );
   return(
     <InsightTile
-      open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={`${cap(im.curLong)} vs ${im.prevLong}`}
+      open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={im.sub}
       ring={<InsightRing pct={ringPct} color={color}><span style={{fontSize:11,letterSpacing:-0.4,fontWeight:800,color:C.text}}>{fmtPct(im.pct)}</span></InsightRing>}>
-      <div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than {im.prevLong}</div>
-      <div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:6}}>Your average run {im.inCur} against your average run {im.inPrev}.</div>
+      <div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than before</div>
+      <div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:6}}>{im.desc}, by average run time.</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,marginTop:12}}>
         {card(im.prevLong,im.prevAvg,im.prevBest,im.prevCount)}
         {card(im.curLong,im.curAvg,im.curBest,im.curCount)}
       </div>
       <div style={{display:"flex",justifyContent:"space-between",marginTop:16,marginBottom:4}}>
-        <MiniLabel>{im.mode==='week'?'EVERY RUN, BY WEEK':'EVERY RUN, BY MONTH'}</MiniLabel><div style={{fontSize:10,color:C.muted}}>left = faster</div>
+        <MiniLabel>EVERY RUN</MiniLabel><div style={{fontSize:10,color:C.muted}}>left = faster</div>
       </div>
       <svg viewBox="0 0 320 112" width="100%" height="112" style={{display:"block"}}>
         <line x1={XL} y1="32" x2={XR} y2="32" stroke="#EDEDED" strokeWidth="1"/>
@@ -2635,7 +2643,7 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
         <rect x={xb-1} y="72" width="2" height="20" rx="1" fill={C.text}/>
         {ticks.map((t,i)=><text key={i} x={xs(t)} y="108" fill="#C4C4C4" fontSize="9" textAnchor={i===0?"start":i===2?"end":"middle"}>{fmtShort(t)}</text>)}
       </svg>
-      <div style={{fontSize:10,color:C.mutedL,marginTop:4,textAlign:"center"}}>dots = your runs &middot; bar = {im.mode} average</div>
+      <div style={{fontSize:10,color:C.mutedL,marginTop:4,textAlign:"center"}}>dots = your runs &middot; bar = average</div>
       <TipBox>{tip}</TipBox>
     </InsightTile>
   );
@@ -2651,7 +2659,7 @@ function improvementRows(grouped,stages){
     const stage=stages.find(s=>String(s.id)===String(id));
     if(!stage)return null;
     const im=calcImprovement(grouped[id],now,mode);
-    const runsThisMonth=grouped[id].filter(r=>mode==='month'?monthIndex(r.created_at)===cur:new Date(r.created_at).getTime()>now.getTime()-7*D).length;
+    const runsThisMonth=grouped[id].length;
     if(!im&&runsThisMonth===0)return null;
     return{stage,im,runsThisMonth,mode};
   }).filter(Boolean);
@@ -2668,7 +2676,7 @@ function InsightHubTile({ring,title,onClick}){
 
 function ImprovementHubTile({rows,onClick}){
   const scored=rows?rows.filter(r=>r.im):[];
-  if(rows===null||scored.length===0)return <InsightHubTile onClick={onClick} title="Improvement" sub={rows===null?"Loading…":"Needs 2+ runs in each of the last 2 weeks"} ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}/>;
+  if(rows===null||scored.length===0)return <InsightHubTile onClick={onClick} title="Improvement" sub={rows===null?"Loading…":"Needs 5 runs on a stage"} ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}/>;
   const overall=scored.reduce((a,r)=>a+r.im.pct,0)/scored.length;
   const up=overall>=0;
   const ex=scored[0].im;
@@ -2683,7 +2691,7 @@ function ImprovementScreen({rows}){
   const [explain,setExplain]=useState(false);
   if(rows===null)return <EmptyNote>Loading…</EmptyNote>;
   const scored=rows.filter(r=>r.im);
-  if(scored.length===0)return <EmptyNote>Ride the same stage at least twice in each of the last 2 weeks to see your improvement here.</EmptyNote>;
+  if(scored.length===0)return <EmptyNote>Ride the same stage at least 5 times to see your improvement here.</EmptyNote>;
   const overall=scored.reduce((a,r)=>a+r.im.pct,0)/scored.length;
   const up=overall>=0,oColor=up?C.green:C.red;
   const byPct=scored.slice().sort((a,b)=>b.im.pct-a.im.pct);
@@ -2699,7 +2707,7 @@ function ImprovementScreen({rows}){
           </InsightRing>
         </div>
         <div style={{fontSize:20,fontWeight:800,color:oColor,marginTop:14}}>{up?'Getting faster':'Slowing down'}</div>
-        <div style={{fontSize:13,color:C.muted,marginTop:4,lineHeight:1.45}}>Your average run {ex.mode==='week'?'this week against last week':'this month against last month'}, across {scored.length} stage{scored.length===1?'':'s'} you rode in both.</div>
+        <div style={{fontSize:13,color:C.muted,marginTop:4,lineHeight:1.45}}>Your latest 3 runs against the ones before them, across {scored.length} stage{scored.length===1?'':'s'} with 5+ runs.</div>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,padding:"16px 16px 0"}}>
         <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}><MiniLabel>MOST IMPROVED</MiniLabel><div style={{fontSize:14,fontWeight:700,marginTop:6,color:C.text}}>{top.stage.name}</div><div style={{fontSize:12,color:top.im.pct>=0?C.green:C.red,fontWeight:600,marginTop:2}}>{fmtPct(top.im.pct)}</div></div>
@@ -2720,7 +2728,7 @@ function ImprovementScreen({rows}){
                 <StageDiamond stage={stage}/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{stage.name}</div>
-                  <div style={{fontSize:12,color:C.muted,marginTop:1}}>{im?`${im.curCount} runs ${im.mode==='week'?'this week':'this month'} · avg ${Math.abs(im.diffMs/1000).toFixed(1)}s ${upS?'faster':'slower'}`:(ex.mode==='week'?'Needs 2+ runs in each of the last 2 weeks':'Needs 2+ runs in both months')}</div>
+                  <div style={{fontSize:12,color:C.muted,marginTop:1}}>{im?`Latest 3 · avg ${Math.abs(im.diffMs/1000).toFixed(1)}s ${upS?'faster':'slower'}`:`Needs 5 runs · you have ${runsThisMonth}`}</div>
                 </div>
                 <div style={{textAlign:"right"}}><div style={{fontSize:18,fontWeight:800,color:col}}>{im?fmtPct(im.pct):'-'}</div><div style={{fontSize:10,fontWeight:600,color:col}}>{!im?'Not enough runs':steady?'Steady':upS?'Faster':'Slower'}</div></div>
               </div>
@@ -2735,9 +2743,9 @@ function ImprovementScreen({rows}){
       <div style={{margin:"20px 16px 24px",border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden"}}>
         <button onClick={()=>setExplain(e=>!e)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"13px 14px",background:"#fff",border:"none",textAlign:"left",fontSize:14,fontWeight:600,color:C.text}}>How it's measured<span style={{color:C.muted,fontSize:12}}>{explain?'Hide':'Show'}</span></button>
         {explain&&<div style={{padding:"0 14px 14px",background:C.surface,fontSize:12,lineHeight:1.55,color:C.text}}>
-          <div style={{paddingTop:12}}>{ex.mode==='week'?"We take your average run time on a stage over the last 7 days and compare it with the 7 days before. Once you have runs in two calendar months, it switches to this month against last month.":"We take your average run time on a stage this calendar month and compare it with your average last month."}</div>
+          <div style={{paddingTop:12}}>We take the average of your 3 newest runs on a stage and compare it with the average of the runs just before them (up to 5). It starts once you have 5 runs on that stage.</div>
           <div style={{marginTop:8}}>The percentage is how much quicker (or slower) that average is. Using percentages lets short and long stages be compared fairly.</div>
-          <div style={{marginTop:10,color:C.muted}}>Needs at least 2 runs on the stage in each {ex.mode==='week'?'week':'month'} to count.</div>
+          <div style={{marginTop:10,color:C.muted}}>Needs at least 5 runs on a stage to count.</div>
         </div>}
       </div>
     </div>
