@@ -2016,10 +2016,6 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   );
   return(
     <div>
-      <div style={{display:"flex",gap:16,marginTop:12,fontSize:13,fontWeight:700,color:C.text}}>
-        <span style={{display:"flex",alignItems:"center",gap:6}}><span style={{width:16,height:3,borderRadius:2,background:C.blue}}/>You</span>
-        {theirs&&<span style={{display:"flex",alignItems:"center",gap:6}}><span style={{width:16,height:3,borderRadius:2,background:"#1A1A1A"}}/>{name}</span>}
-      </div>
       <div style={{marginTop:10,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,minHeight:theirs?96:80}}>
         {idx===null?<div style={{fontSize:13,color:C.mutedL,lineHeight:1.5}}>Drag the bar along the track to read your run{theirs?` against ${name}`:""}</div>:<>
           <div style={{fontSize:11,fontWeight:600,color:C.muted,marginBottom:6}}>{Math.round(L*idx/N).toLocaleString()} {distUnit}{g!==null&&<> · gradient <b style={{color:C.text}}>{g>0?"+":""}{Math.round(g)}%</b></>}</div>
@@ -2083,7 +2079,85 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   );
 }
 
+// Time delta share card (story size, 1080 x 1920): speed of both runs + the gap chart
+async function drawDeltaImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('TIME DELTA',P,384);sp(0);
+  const dcol=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]),dsz=96;
+  ctx.fillStyle=C.text;ctx.font=`800 108px ${F}`;sp(-2);
+  const nm=fit(d.name,W-P*2-dsz-60);ctx.fillText(nm,P,452);const nw=ctx.measureText(nm).width;sp(0);
+  const dx=P+nw+30,dy=458;ctx.fillStyle=dcol.color;ctx.beginPath();ctx.moveTo(dx+dsz*0.41,dy);ctx.lineTo(dx+dsz*0.82,dy+dsz/2);ctx.lineTo(dx+dsz*0.41,dy+dsz);ctx.lineTo(dx,dy+dsz/2);ctx.closePath();ctx.fill();
+  ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(`${formatDist(d.len)} · ${dcol.label}`,P,586);
+  let hs=68;ctx.font=`800 ${hs}px ${F}`;sp(-1.5);while(hs>40&&ctx.measureText(d.headline).width>W-P*2){hs-=2;ctx.font=`800 ${hs}px ${F}`;}
+  ctx.fillStyle=d.tone==="ahead"?C.green:d.tone==="behind"?C.red:C.muted;ctx.fillText(d.headline,P,664);sp(0);
+  const row=(y,col,label,time)=>{
+    ctx.fillStyle=col;rrect(ctx,P,y+29,60,12,6);ctx.fill();
+    ctx.fillStyle=C.text;ctx.font=`600 46px ${F}`;ctx.fillText(fit(label,520),P+84,y+10);
+    ctx.textAlign='right';ctx.font=`800 56px ${F}`;sp(-1);ctx.fillText(time,W-P,y+4);sp(0);ctx.textAlign='left';
+  };
+  row(770,C.blue,d.youLabel,d.youTime);row(850,'#1A1A1A',d.otherLabel,d.otherTime);
+  const PW=W-P*2,PH=290;
+  const panel=(py,title,right)=>{
+    rrect(ctx,P,py,PW,PH,44);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=3;ctx.stroke();
+    ctx.textBaseline='alphabetic';ctx.fillStyle=C.muted;ctx.font=`700 30px ${F}`;sp(4);ctx.fillText(fit(title,right?520:800),P+40,py+58);sp(0);
+    if(right){ctx.textAlign='right';ctx.font=`500 30px ${F}`;ctx.fillText(right,P+PW-40,py+58);ctx.textAlign='left';}
+  };
+  const grid=(x0,x1,y,label,dash)=>{
+    ctx.save();ctx.strokeStyle=dash?'#D9D9D5':'#CFCFCB';ctx.lineWidth=2;ctx.lineCap='round';if(dash)ctx.setLineDash([3,9]);
+    ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.restore();
+    ctx.fillStyle='#9A9A98';ctx.font=`400 26px ${F}`;ctx.textAlign='right';ctx.fillText(String(label),x0-16,y+9);ctx.textAlign='left';
+  };
+  const line=(arr,x0,x1,y0,y1,mn,mx,col)=>{
+    ctx.strokeStyle=col;ctx.lineWidth=8;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();
+    arr.forEach((v,i)=>{const x=x0+i/(arr.length-1)*(x1-x0),y=y1-(v-mn)/(mx-mn)*(y1-y0);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();
+  };
+  let py=950;panel(py,`SPEED (${d.spdUnit})`);
+  let x0=P+84,x1=P+PW-30,y0=py+96,y1=py+PH-34;
+  const sc=niceCeil(Math.max(...d.mine,...d.theirs,1),3);
+  [0,...sc.ticks].forEach(v=>grid(x0,x1,y1-(v/sc.max)*(y1-y0),v,v>0));
+  line(d.theirs,x0,x1,y0,y1,0,sc.max,'#1A1A1A');line(d.mine,x0,x1,y0,y1,0,sc.max,C.blue);
+  py=1262;panel(py,`GAP TO ${String(d.gapTitle).toUpperCase()}`,"up = you're ahead");
+  x0=P+84;x1=P+PW-30;y0=py+96;y1=py+PH-64;
+  let ma=0;d.gap.forEach(v=>{ma=Math.max(ma,Math.abs(v));});const mx=Math.max(1,Math.ceil(ma+0.2)),mn=-mx;
+  [-mx,0,mx].forEach(v=>grid(x0,x1,y1-(v-mn)/(mx-mn)*(y1-y0),v,v!==0));
+  const zy=y1-(0-mn)/(mx-mn)*(y1-y0);
+  const gp=()=>{ctx.beginPath();d.gap.forEach((v,i)=>{const x=x0+i/(d.gap.length-1)*(x1-x0),y=y1-(v-mn)/(mx-mn)*(y1-y0);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.lineTo(x1,zy);ctx.lineTo(x0,zy);ctx.closePath();};
+  ctx.save();ctx.beginPath();ctx.rect(x0,y0-20,x1-x0,zy-(y0-20));ctx.clip();gp();ctx.fillStyle='rgba(21,128,61,0.22)';ctx.fill();ctx.restore();
+  ctx.save();ctx.beginPath();ctx.rect(x0,zy,x1-x0,y1+20-zy);ctx.clip();gp();ctx.fillStyle='rgba(220,38,38,0.2)';ctx.fill();ctx.restore();
+  line(d.gap,x0,x1,y0,y1,mn,mx,C.green);
+  const L=d.distTotal,tk=(f)=>Math.round(L*f/10)*10;
+  ctx.fillStyle='#9A9A98';ctx.font=`400 26px ${F}`;
+  ctx.textAlign='left';ctx.fillText('0',x0,py+PH-14-20);
+  ctx.textAlign='center';ctx.fillText(String(tk(0.35)),x0+0.35*(x1-x0),py+PH-14-20);ctx.fillText(String(tk(0.65)),x0+0.65*(x1-x0),py+PH-14-20);
+  ctx.textAlign='right';ctx.fillText(`${Math.round(L)} ${d.distUnit}`,x1,py+PH-14-20);ctx.textAlign='left';
+  ctx.textBaseline='top';
+  ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';
+  const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;
+  const fx0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,fx0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,fx0+aw,1612);
+  return cv;
+}
+async function shareDeltaImage(d){
+  const cv=await drawDeltaImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-time-delta.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My Rivl time delta'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-time-delta.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
 function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
+  const [sharing,setSharing]=useState(false);
   const [open,setOpen]=useState(false);
   const [mode,setMode]=useState("me");           // "me" = your own runs, "lb" = the leaderboard
   const [runSel,setRunSel]=useState(null);        // created_at of the past run you picked (null = none)
@@ -2159,8 +2233,8 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const ringText=delta===null?`${Math.floor(youTime/60000)}:${String(Math.floor((youTime%60000)/1000)).padStart(2,"0")}`:level?"0.00":(ahead?"+":"-")+fmtDelta(delta);
   const ringFrac=delta===null||level?0:Math.abs(delta)/otherTime/0.10;
   const sub=mode==="me"
-    ?(selRun?(selRun===pbRun?`vs your PB · ${runLabel(selRun)}`:`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
-    :(target?`vs ${target.name} · P${target.pos}`:`Personal best · ${formatTime(pbRun.time_ms)}`);
+    ?(selRun?(selRun===pbRun?"vs your PB":`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
+    :(target?`vs ${String(target.name).split(" ")[0]}`:`Personal best · ${formatTime(pbRun.time_ms)}`);
 
   const ownReady=!!(ownTr&&ownTr.key===ownKey);
   const riderReady=mode!=="lb"||!target||!!(riderTr&&riderTr.id===targetId);
@@ -2180,6 +2254,28 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
     {mineSrc&&mineSrc.fb&&note(`Your best time here is from before speed data was saved, so the chart uses your ${formatTime(mineSrc.t)} run.`)}{mode==="lb"&&theirProf&&riderTr&&riderTr.fb&&note(`${target.name}'s best time is from before speed data was saved, so the chart uses their ${formatTime(riderTr.time_ms)} run.`)}{otherTime!==null&&!theirProf&&note(mode==="me"?"No speed data was saved for that run, so only yours is shown.":`No speed data for ${target.name}'s best run yet, so only yours is shown.`)}
   </>;
 
+  const shareDelta=async()=>{
+    if(sharing||!mineProf||!theirProf||delta===null)return;
+    setSharing(true);
+    try{
+      const imperial=units==="imperial",k=imperial?2.23694:3.6;
+      const first=mode==="lb"?String(target.name).split(" ")[0]:phrase;
+      await shareDeltaImage({
+        name:stage.name,diff:stage.difficulty||"blue",len:stageLengthM(stage),
+        date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
+        headline:level?`Level with ${first}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${first}`,
+        tone:level?"level":ahead?"ahead":"behind",
+        youLabel:mode==="lb"?"You":`You · ${new Date(latest.created_at).toDateString()===new Date().toDateString()?"today":runLabel(latest)}`,
+        otherLabel:mode==="lb"?target.name:(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`),
+        youTime:formatTime(youTime),otherTime:formatTime(otherTime),
+        gapTitle:mode==="lb"?target.name:(selRun===pbRun?"your PB":`your ${runLabel(selRun)} run`),
+        mine:mineProf.speeds.map(v=>v*k),theirs:theirProf.speeds.map(v=>v*k),
+        gap:mineProf.times.map((t,i)=>(theirProf.times[i]-t)/1000),
+        spdUnit:imperial?"MPH":"KM/H",distTotal:mineProf.total*(imperial?3.28084:1),distUnit:imperial?"ft":"m"
+      });
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
   const others=runs.slice().reverse().filter(a=>a!==latest&&a!==pbRun);
   const scrollBox=(count,children)=>(
     <div style={{position:"relative",marginTop:8}}>
@@ -2198,12 +2294,36 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   }else if(pool.length===0){
     picker=<div style={{fontSize:12,color:C.muted,marginTop:14,lineHeight:1.45}}>No other riders have a time on this stage yet.</div>;
   }else{
-    picker=<>{hdr("COMPARE WITH A RIDER",`Fastest first · ${pool.length}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id===targetId?null:e.user_id)}/>))}</>;
+    picker=<>{hdr("COMPARE WITH",`${pool.length} rider${pool.length===1?"":"s"}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id===targetId?null:e.user_id)}/>))}</>;
   }
   const headline=delta===null
     ?<div style={{fontSize:18,fontWeight:800,color:C.text,marginTop:14}}>{mode==="me"?`Latest run · ${runLabel(latest)}${pbIsLatest?" · PB":""}`:"Your personal best"} · {formatTime(youTime)}</div>
     :<div style={{fontSize:18,fontWeight:800,color,marginTop:14}}>{level?`Level with ${phrase}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${phrase}`}</div>;
   const onlyRun=mode==="me"&&pbIsLatest&&others.length===0;
+  const vsCard=(()=>{
+    const canShare=delta!==null&&mineProf&&theirProf;
+    const youTag=mode==="lb"?"PB":`Latest · ${runLabel(latest)}${pbIsLatest?" · PB":""}`;
+    const otherName=mode==="lb"?(target?target.name:""):(selRun?(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`):"");
+    const row=(col,name,tag,time)=>(
+      <div style={{display:"flex",alignItems:"center",gap:10,height:34}}>
+        <span style={{width:22,height:5,borderRadius:3,background:col,flexShrink:0}}/>
+        <span style={{flex:1,minWidth:0,fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}{tag&&<span style={{fontSize:12.5,fontWeight:500,color:C.muted,marginLeft:5}}>{tag}</span>}</span>
+        <span style={{fontSize:17,fontWeight:800,letterSpacing:-0.3,color:C.text}}>{formatTime(time)}</span>
+      </div>
+    );
+    return(
+      <div style={{marginTop:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:32,marginBottom:8}}>
+          {delta===null
+            ?<div style={{fontSize:12,color:C.muted,lineHeight:1.4}}>{onlyRun?"Your only run on this stage so far.":"Tap a time below to compare it. Tap it again to clear."}</div>
+            :<div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4,lineHeight:1,color}}>{level?"Level":<>{fmtDelta(delta)}<span style={{fontSize:13,fontWeight:700,letterSpacing:0,marginLeft:3}}>s {ahead?"ahead":"behind"}</span></>}</div>}
+          {canShare&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}
+        </div>
+        {row(C.blue,"You",youTag,youTime)}
+        {delta!==null&&row("#1A1A1A",otherName,mode==="lb"&&target?`P${target.pos}`:"",otherTime)}
+      </div>
+    );
+  })();
   const blurb=delta===null
     ?onlyRun?"Your only run on this stage so far.":`Tap a time below to compare it with ${mode==="me"?"this run":"your best"}. Tap it again to clear.`
     :mode==="me"?`Your latest run compared with ${phrase}.`:`Your personal best compared with ${target.name}'s fastest time on this stage.`;
@@ -2224,8 +2344,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
               <button key={v} className="tap" onClick={()=>setMode(v)} style={{flex:1,padding:"6px 10px",borderRadius:6,background:mode===v?"#fff":"none",border:"none",fontSize:12,fontWeight:mode===v?600:400,color:mode===v?C.text:C.muted,boxShadow:mode===v?"0 1px 3px rgba(0,0,0,0.1)":"none"}}>{l}</button>
             ))}
           </div>
-          {headline}
-          <div style={{fontSize:12,color:C.muted,marginTop:4,lineHeight:1.45}}>{blurb}</div>
+          {vsCard}
           {picker}
           {chart}
         </div>
@@ -2449,7 +2568,15 @@ function calcImprovementWeek(runs,now=new Date()){
     {mode:'week',prevLong:'last week',curLong:'this week',prevShort:'Last wk',curShort:'This wk',inPrev:'last week',inCur:'this week'});
 }
 // mode 'month' or 'week' forces one. No mode = month if you have it, otherwise the weekly one.
-function calcImprovement(runs,now=new Date(),mode){
+function calcImprovement(runs){
+  if(!runs||runs.length<5)return null;
+  const s=runs.slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  const latest=s.slice(-3),earlier=s.slice(Math.max(0,s.length-15),s.length-3);
+  const im=impBuild(earlier,latest,{mode:'runs',prevLong:'earlier',curLong:'latest',prevShort:'Earlier',curShort:'Latest',inPrev:'before',inCur:'lately'});
+  if(im){im.sub=`Latest 3 vs ${earlier.length} before`;im.desc=`Latest 3 runs vs the ${earlier.length} before`;im.total=s.length;}
+  return im;
+}
+function calcImprovementOld(runs,now=new Date(),mode){
   if(!runs)return null;
   if(mode==='month')return calcImprovementMonth(runs,now);
   if(mode==='week')return calcImprovementWeek(runs,now);
@@ -2466,9 +2593,9 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
     const nCur=myAttempts.filter(r=>monthIndex(r.created_at)===cur).length,nPrev=myAttempts.filter(r=>monthIndex(r.created_at)===prev).length;
     return(
       <InsightTile
-        open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub="Needs 2+ runs in each of the last 2 weeks"
+        open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={`Needs 5 runs · you have ${myAttempts.length}`}
         ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}>
-        <div style={{fontSize:12,color:C.muted,lineHeight:1.5}}>Ride this stage at least twice in each of the last 2 weeks to see how your average run is changing.</div>
+        <div style={{fontSize:12,color:C.muted,lineHeight:1.5}}>Ride this stage {Math.max(0,5-myAttempts.length)} more time{5-myAttempts.length===1?"":"s"} to see how your latest runs compare with your earlier ones.</div><div style={{height:8,borderRadius:4,background:"#E6E6E6",marginTop:12,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100,myAttempts.length/5*100)}%`,background:C.blue,borderRadius:4}}/></div><div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:C.muted,marginTop:6}}><span>{myAttempts.length} of 5 runs</span><span>{Math.max(0,5-myAttempts.length)} to go</span></div>
       </InsightTile>
     );
   }
@@ -2481,7 +2608,7 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
   const ticks=[lo,(lo+hi)/2,hi];
   const xa=xs(im.prevAvg),xb=xs(im.curAvg);
   const bestDrop=(Math.min(...im.prevRuns.map(r=>r.time_ms))-Math.min(...im.curRuns.map(r=>r.time_ms)))/1000;
-  const tip=`You rode ${im.curCount} times ${im.inCur} against ${im.prevCount} ${im.inPrev}, and your best ${bestDrop>=0?'dropped by ':'is '}${Math.abs(bestDrop).toFixed(1)}s${bestDrop>=0?'.':' slower.'}`;
+  const tip=`You've got ${im.total} runs on this stage, and your best ${bestDrop>=0?'dropped by ':'is '}${Math.abs(bestDrop).toFixed(1)}s${bestDrop>=0?'.':' slower.'}`;
   const card=(name,avg,best,count)=>(
     <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}>
       <MiniLabel>{name.toUpperCase()}</MiniLabel>
@@ -2492,16 +2619,16 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
   );
   return(
     <InsightTile
-      open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={`${cap(im.curLong)} vs ${im.prevLong}`}
+      open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={im.sub}
       ring={<InsightRing pct={ringPct} color={color}><span style={{fontSize:11,letterSpacing:-0.4,fontWeight:800,color:C.text}}>{fmtPct(im.pct)}</span></InsightRing>}>
-      <div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than {im.prevLong}</div>
-      <div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:6}}>Your average run {im.inCur} against your average run {im.inPrev}.</div>
+      <div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than before</div>
+      <div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:6}}>{im.desc}, by average run time.</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,marginTop:12}}>
         {card(im.prevLong,im.prevAvg,im.prevBest,im.prevCount)}
         {card(im.curLong,im.curAvg,im.curBest,im.curCount)}
       </div>
       <div style={{display:"flex",justifyContent:"space-between",marginTop:16,marginBottom:4}}>
-        <MiniLabel>{im.mode==='week'?'EVERY RUN, BY WEEK':'EVERY RUN, BY MONTH'}</MiniLabel><div style={{fontSize:10,color:C.muted}}>left = faster</div>
+        <MiniLabel>EVERY RUN</MiniLabel><div style={{fontSize:10,color:C.muted}}>left = faster</div>
       </div>
       <svg viewBox="0 0 320 112" width="100%" height="112" style={{display:"block"}}>
         <line x1={XL} y1="32" x2={XR} y2="32" stroke="#EDEDED" strokeWidth="1"/>
@@ -2516,7 +2643,7 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
         <rect x={xb-1} y="72" width="2" height="20" rx="1" fill={C.text}/>
         {ticks.map((t,i)=><text key={i} x={xs(t)} y="108" fill="#C4C4C4" fontSize="9" textAnchor={i===0?"start":i===2?"end":"middle"}>{fmtShort(t)}</text>)}
       </svg>
-      <div style={{fontSize:10,color:C.mutedL,marginTop:4,textAlign:"center"}}>dots = your runs &middot; bar = {im.mode} average</div>
+      <div style={{fontSize:10,color:C.mutedL,marginTop:4,textAlign:"center"}}>dots = your runs &middot; bar = average</div>
       <TipBox>{tip}</TipBox>
     </InsightTile>
   );
@@ -2532,7 +2659,7 @@ function improvementRows(grouped,stages){
     const stage=stages.find(s=>String(s.id)===String(id));
     if(!stage)return null;
     const im=calcImprovement(grouped[id],now,mode);
-    const runsThisMonth=grouped[id].filter(r=>mode==='month'?monthIndex(r.created_at)===cur:new Date(r.created_at).getTime()>now.getTime()-7*D).length;
+    const runsThisMonth=grouped[id].length;
     if(!im&&runsThisMonth===0)return null;
     return{stage,im,runsThisMonth,mode};
   }).filter(Boolean);
@@ -2549,7 +2676,7 @@ function InsightHubTile({ring,title,onClick}){
 
 function ImprovementHubTile({rows,onClick}){
   const scored=rows?rows.filter(r=>r.im):[];
-  if(rows===null||scored.length===0)return <InsightHubTile onClick={onClick} title="Improvement" sub={rows===null?"Loading…":"Needs 2+ runs in each of the last 2 weeks"} ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}/>;
+  if(rows===null||scored.length===0)return <InsightHubTile onClick={onClick} title="Improvement" sub={rows===null?"Loading…":"Needs 5 runs on a stage"} ring={<InsightRing pct={0} color={C.green}><span style={{fontSize:11,fontWeight:800,color:C.text}}>–</span></InsightRing>}/>;
   const overall=scored.reduce((a,r)=>a+r.im.pct,0)/scored.length;
   const up=overall>=0;
   const ex=scored[0].im;
@@ -2564,7 +2691,7 @@ function ImprovementScreen({rows}){
   const [explain,setExplain]=useState(false);
   if(rows===null)return <EmptyNote>Loading…</EmptyNote>;
   const scored=rows.filter(r=>r.im);
-  if(scored.length===0)return <EmptyNote>Ride the same stage at least twice in each of the last 2 weeks to see your improvement here.</EmptyNote>;
+  if(scored.length===0)return <EmptyNote>Ride the same stage at least 5 times to see your improvement here.</EmptyNote>;
   const overall=scored.reduce((a,r)=>a+r.im.pct,0)/scored.length;
   const up=overall>=0,oColor=up?C.green:C.red;
   const byPct=scored.slice().sort((a,b)=>b.im.pct-a.im.pct);
@@ -2580,7 +2707,7 @@ function ImprovementScreen({rows}){
           </InsightRing>
         </div>
         <div style={{fontSize:20,fontWeight:800,color:oColor,marginTop:14}}>{up?'Getting faster':'Slowing down'}</div>
-        <div style={{fontSize:13,color:C.muted,marginTop:4,lineHeight:1.45}}>Your average run {ex.mode==='week'?'this week against last week':'this month against last month'}, across {scored.length} stage{scored.length===1?'':'s'} you rode in both.</div>
+        <div style={{fontSize:13,color:C.muted,marginTop:4,lineHeight:1.45}}>Your latest 3 runs against the ones before them, across {scored.length} stage{scored.length===1?'':'s'} with 5+ runs.</div>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,padding:"16px 16px 0"}}>
         <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}><MiniLabel>MOST IMPROVED</MiniLabel><div style={{fontSize:14,fontWeight:700,marginTop:6,color:C.text}}>{top.stage.name}</div><div style={{fontSize:12,color:top.im.pct>=0?C.green:C.red,fontWeight:600,marginTop:2}}>{fmtPct(top.im.pct)}</div></div>
@@ -2601,7 +2728,7 @@ function ImprovementScreen({rows}){
                 <StageDiamond stage={stage}/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{stage.name}</div>
-                  <div style={{fontSize:12,color:C.muted,marginTop:1}}>{im?`${im.curCount} runs ${im.mode==='week'?'this week':'this month'} · avg ${Math.abs(im.diffMs/1000).toFixed(1)}s ${upS?'faster':'slower'}`:(ex.mode==='week'?'Needs 2+ runs in each of the last 2 weeks':'Needs 2+ runs in both months')}</div>
+                  <div style={{fontSize:12,color:C.muted,marginTop:1}}>{im?`Latest 3 · avg ${Math.abs(im.diffMs/1000).toFixed(1)}s ${upS?'faster':'slower'}`:`Needs 5 runs · you have ${runsThisMonth}`}</div>
                 </div>
                 <div style={{textAlign:"right"}}><div style={{fontSize:18,fontWeight:800,color:col}}>{im?fmtPct(im.pct):'-'}</div><div style={{fontSize:10,fontWeight:600,color:col}}>{!im?'Not enough runs':steady?'Steady':upS?'Faster':'Slower'}</div></div>
               </div>
@@ -2616,9 +2743,9 @@ function ImprovementScreen({rows}){
       <div style={{margin:"20px 16px 24px",border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden"}}>
         <button onClick={()=>setExplain(e=>!e)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"13px 14px",background:"#fff",border:"none",textAlign:"left",fontSize:14,fontWeight:600,color:C.text}}>How it's measured<span style={{color:C.muted,fontSize:12}}>{explain?'Hide':'Show'}</span></button>
         {explain&&<div style={{padding:"0 14px 14px",background:C.surface,fontSize:12,lineHeight:1.55,color:C.text}}>
-          <div style={{paddingTop:12}}>{ex.mode==='week'?"We take your average run time on a stage over the last 7 days and compare it with the 7 days before. Once you have runs in two calendar months, it switches to this month against last month.":"We take your average run time on a stage this calendar month and compare it with your average last month."}</div>
+          <div style={{paddingTop:12}}>We take the average of your 3 newest runs on a stage and compare it with the average of the runs just before them (up to 12). It starts once you have 5 runs on that stage.</div>
           <div style={{marginTop:8}}>The percentage is how much quicker (or slower) that average is. Using percentages lets short and long stages be compared fairly.</div>
-          <div style={{marginTop:10,color:C.muted}}>Needs at least 2 runs on the stage in each {ex.mode==='week'?'week':'month'} to count.</div>
+          <div style={{marginTop:10,color:C.muted}}>Needs at least 5 runs on a stage to count.</div>
         </div>}
       </div>
     </div>
@@ -9256,7 +9383,74 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
   );
 }
 
+// New personal best share card (story size, 1080 x 1920)
+async function drawPbImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  // header: bolt + Rivl, date
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  // label, stage name, sub line
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('NEW PERSONAL BEST',P,384);sp(0);
+  const dcol=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]),dsz=96;
+  ctx.fillStyle=C.text;ctx.font=`800 108px ${F}`;sp(-2);
+  const nm=fit(d.name,W-P*2-dsz-60);ctx.fillText(nm,P,452);const nw=ctx.measureText(nm).width;sp(0);
+  const dx=P+nw+30,dy=452+6;ctx.fillStyle=dcol.color;ctx.beginPath();ctx.moveTo(dx+dsz*0.41,dy);ctx.lineTo(dx+dsz*0.82,dy+dsz/2);ctx.lineTo(dx+dsz*0.41,dy+dsz);ctx.lineTo(dx,dy+dsz/2);ctx.closePath();ctx.fill();
+  ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(`${formatDist(d.len)} · ${dcol.label}`,P,586);
+  // route panel
+  const px=P,py=670,pw=W-P*2,ph=590;
+  rrect(ctx,px,py,pw,ph,44);ctx.fillStyle=C.surface;ctx.fill();
+  ctx.save();rrect(ctx,px,py,pw,ph,44);ctx.clip();
+  ctx.strokeStyle='#E2E2DE';ctx.lineWidth=2;ctx.beginPath();[1,2,3].forEach(i=>{const gy=py+ph*i/4;ctx.moveTo(px,gy);ctx.lineTo(px+pw,gy);});[1,2,3].forEach(i=>{const gx=px+pw*i/4;ctx.moveTo(gx,py);ctx.lineTo(gx,py+ph);});ctx.stroke();
+  let pts=d.line&&d.line.length>1?d.line:(d.start&&d.finish?[d.start,d.finish]:null);
+  if(pts){
+    if(pts.length>400){const step=Math.ceil(pts.length/400);pts=pts.filter((_,i)=>i%step===0||i===pts.length-1);}
+    const k=Math.cos(pts[0].lat*Math.PI/180),xy=pts.map(q=>[q.lng*k,-q.lat]);
+    let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;xy.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);});
+    const pad=90,sw=Math.max(x1-x0,1e-9),sh=Math.max(y1-y0,1e-9),sc=Math.min((pw-pad*2)/sw,(ph-pad*2)/sh);
+    const ox=px+(pw-sw*sc)/2,oy=py+(ph-sh*sc)/2,T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc];
+    ctx.strokeStyle=C.blue;ctx.lineWidth=14;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();xy.forEach((q,i)=>{const [a,b]=T(q);i?ctx.lineTo(a,b):ctx.moveTo(a,b);});ctx.stroke();
+    const [sx,sy]=T(xy[0]),[fx,fy]=T(xy[xy.length-1]);
+    ctx.beginPath();ctx.arc(sx,sy,22,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=10;ctx.strokeStyle=C.blue;ctx.stroke();
+    ctx.beginPath();ctx.arc(fx,fy,22,0,Math.PI*2);ctx.fillStyle=C.blue;ctx.fill();
+  }
+  ctx.restore();
+  ctx.strokeStyle=C.border;ctx.lineWidth=3;rrect(ctx,px,py,pw,ph,44);ctx.stroke();
+  // time (left) and gap (right)
+  ctx.fillStyle=C.muted;ctx.font=`700 32px ${F}`;sp(5);ctx.fillText('TIME',P,1336);sp(0);
+  ctx.fillStyle=C.text;ctx.font=`800 128px ${F}`;sp(-3);ctx.fillText(formatTime(d.time),P,1376);sp(0);
+  if(d.prev!=null){
+    const gap=`−${(Math.abs(d.time-d.prev)/1000).toFixed(2)}s`;
+    ctx.font=`800 50px ${F}`;const gw=ctx.measureText(gap).width+80,gx=W-P-gw,gy=1380;
+    rrect(ctx,gx,gy,gw,88,44);ctx.fillStyle='#E7F4EC';ctx.fill();
+    ctx.fillStyle=C.green;ctx.textAlign='center';ctx.fillText(gap,gx+gw/2,gy+19);
+    ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 34px ${F}`;ctx.fillText(`was ${formatTime(d.prev)}`,W-P,gy+88+16);ctx.textAlign='left';
+  }
+  // footer
+  ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';
+  const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;
+  const fx0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,fx0,1606);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,fx0+aw,1606);
+  return cv;
+}
+async function sharePbImage(d){
+  const cv=await drawPbImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-pb.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'New PB on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-pb.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
 function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,liveChallenges,addedRuns,savedCid}){
+  const [sharing,setSharing]=useState(false);
   const total=splits.reduce((a,s)=>a+s.time,0);
   const prevTotal=totalStages>1?(base.courseBest===undefined?null:base.courseBest):(base.stageBest[splits[0].stageId]??null);
   const delta=prevTotal===null?null:total-prevTotal;
@@ -9286,7 +9480,19 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
       </div>
       <SavedOnPhoneBox cid={savedCid||(totalStages===1&&splits[0]?splits[0].cid:null)} style={{margin:"0 20px 12px"}}/>
       <H2hSaveStrip live={liveChallenges} count={addedRuns}/>
-      <RaceNextBtn onClick={onSave}>Done</RaceNextBtn>
+      {totalStages===1&&delta!==null&&delta<0?<div style={{padding:"16px 20px 36px",display:"flex",gap:10}}>
+        <button className="tap" disabled={sharing} onClick={async()=>{
+          setSharing(true);
+          try{
+            const st=courseStages[0]||{};
+            await sharePbImage({name:splits[0].name,diff:st.difficulty||"blue",len:stageLengthM(st),line:st.line_coords||st.lineCoords||null,start:st.start,finish:st.finish,time:total,prev:prevTotal,date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'})});
+          }catch(e){console.log('share failed',e);}
+          setSharing(false);
+        }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700}}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making image…":"Share"}
+        </button>
+        <button className="tap" onClick={onSave} style={{flex:1,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700}}>Done</button>
+      </div>:<RaceNextBtn onClick={onSave}>Done</RaceNextBtn>}
     </div>
   );
 }
