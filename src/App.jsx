@@ -2571,7 +2571,7 @@ function calcImprovementWeek(runs,now=new Date()){
 function calcImprovement(runs){
   if(!runs||runs.length<5)return null;
   const s=runs.slice().sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const latest=s.slice(-3),earlier=s.slice(Math.max(0,s.length-8),s.length-3);
+  const latest=s.slice(-3),earlier=s.slice(Math.max(0,s.length-15),s.length-3);
   const im=impBuild(earlier,latest,{mode:'runs',prevLong:'earlier',curLong:'latest',prevShort:'Earlier',curShort:'Latest',inPrev:'before',inCur:'lately'});
   if(im){im.sub=`Latest 3 vs ${earlier.length} before`;im.desc=`Latest 3 runs vs the ${earlier.length} before`;im.total=s.length;}
   return im;
@@ -2743,7 +2743,7 @@ function ImprovementScreen({rows}){
       <div style={{margin:"20px 16px 24px",border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden"}}>
         <button onClick={()=>setExplain(e=>!e)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"13px 14px",background:"#fff",border:"none",textAlign:"left",fontSize:14,fontWeight:600,color:C.text}}>How it's measured<span style={{color:C.muted,fontSize:12}}>{explain?'Hide':'Show'}</span></button>
         {explain&&<div style={{padding:"0 14px 14px",background:C.surface,fontSize:12,lineHeight:1.55,color:C.text}}>
-          <div style={{paddingTop:12}}>We take the average of your 3 newest runs on a stage and compare it with the average of the runs just before them (up to 5). It starts once you have 5 runs on that stage.</div>
+          <div style={{paddingTop:12}}>We take the average of your 3 newest runs on a stage and compare it with the average of the runs just before them (up to 12). It starts once you have 5 runs on that stage.</div>
           <div style={{marginTop:8}}>The percentage is how much quicker (or slower) that average is. Using percentages lets short and long stages be compared fairly.</div>
           <div style={{marginTop:10,color:C.muted}}>Needs at least 5 runs on a stage to count.</div>
         </div>}
