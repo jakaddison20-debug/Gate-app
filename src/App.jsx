@@ -2583,8 +2583,94 @@ function calcImprovementOld(runs,now=new Date(),mode){
   return calcImprovementMonth(runs,now)||calcImprovementWeek(runs,now);
 }
 
+// Improvement share cards (story size, 1080 x 1920): one stage, and all stages
+// Difficulty diamond for the share images: x = left edge, y = vertical centre, h = height. Double levels draw two.
+function drawDiffDiamond(ctx,x,y,h,color){
+  const w=h*0.82,one=(dx,halo)=>{
+    ctx.beginPath();ctx.moveTo(dx+w/2,y-h/2);ctx.lineTo(dx+w,y);ctx.lineTo(dx+w/2,y+h/2);ctx.lineTo(dx,y);ctx.closePath();
+    ctx.fillStyle=color;
+    if(halo){ctx.lineWidth=Math.max(3,h*0.08);ctx.strokeStyle='#fff';ctx.lineJoin='round';ctx.stroke();}
+    ctx.fill();
+  };
+  if(DOUBLE_COLORS.includes(color)){one(x,false);one(x+h*0.49,true);}else one(x,false);
+}
+async function drawImproveImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const col=d.up?C.green:C.red;
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('IMPROVEMENT',P,384);sp(0);
+  const foot=()=>{ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);};
+  if(d.kind==='all'){
+    ctx.fillStyle=C.text;ctx.font=`800 108px ${F}`;sp(-2);ctx.fillText(d.up?'Getting faster':'Slowing down',P,452);sp(0);
+    ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(`Latest runs vs earlier · ${d.count} stage${d.count===1?'':'s'}`,P,586);
+    const cx=540,cy=890,r=170,sw=30,f=Math.max(0.03,Math.min(1,Math.abs(d.overall)/3));
+    ctx.lineWidth=sw;ctx.lineCap='round';ctx.strokeStyle='#E6E6E6';ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();
+    ctx.strokeStyle=col;ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*f);ctx.stroke();
+    ctx.textAlign='center';ctx.fillStyle=C.text;ctx.font=`800 84px ${F}`;sp(-3);ctx.fillText(d.pctText,cx,cy-62);sp(4);
+    ctx.fillStyle=C.muted;ctx.font=`700 28px ${F}`;ctx.fillText('OVERALL',cx,cy+54);sp(0);ctx.textAlign='left';
+    ctx.fillStyle=C.muted;ctx.font=`700 30px ${F}`;sp(4);ctx.fillText(d.rows[0]&&d.rows[0].up?'MOST IMPROVED':'BY STAGE',P,1130);sp(0);
+    d.rows.forEach((r,i)=>{
+      const y=1190+i*98;
+      rrect(ctx,P,y,920,84,24);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=3;ctx.stroke();
+      const dc=(DIFFICULTIES.find(x=>x.val===r.diff)||DIFFICULTIES[0]).color;
+      drawDiffDiamond(ctx,112,y+42,40,dc);
+      ctx.fillStyle=C.text;ctx.font=`700 40px ${F}`;ctx.fillText(fit(r.name,520),DOUBLE_COLORS.includes(dc)?186:170,y+17);
+      ctx.textAlign='right';ctx.font=`800 40px ${F}`;ctx.fillStyle=r.up?C.green:C.red;ctx.fillText(r.text,W-P-32,y+17);ctx.textAlign='left';
+    });
+    foot();return cv;
+  }
+  // one stage
+  const dcol=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]),dsz=96;
+  ctx.fillStyle=C.text;sp(-2);
+  let fs=108;const maxW=W-P*2-dsz-60;ctx.font=`800 ${fs}px ${F}`;
+  while(fs>64&&ctx.measureText(d.name).width>maxW){fs-=4;ctx.font=`800 ${fs}px ${F}`;}
+  const nm=fit(d.name,maxW);ctx.fillText(nm,P,452+(108-fs)*0.6);const nw=ctx.measureText(nm).width;sp(0);
+  drawDiffDiamond(ctx,P+nw+26,506,100,dcol.color);
+  ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(`${formatDist(d.len)} · ${dcol.label} · ${d.total} runs`,P,586);
+  ctx.fillStyle=col;ctx.font=`800 96px ${F}`;sp(-2.5);ctx.fillText(d.headline,P,664);sp(0);
+  ctx.fillStyle=C.muted;ctx.font=`500 44px ${F}`;ctx.fillText(d.desc,P,790);
+  const tile=(x,label,val,vcol)=>{rrect(ctx,x,890,430,190,36);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=3;ctx.stroke();ctx.fillStyle=C.muted;ctx.font=`700 28px ${F}`;sp(4);ctx.fillText(label,x+40,920);sp(0);ctx.fillStyle=vcol;ctx.font=`800 68px ${F}`;sp(-1.5);ctx.fillText(val,x+40,972);sp(0);};
+  tile(P,'EARLIER AVG',d.prevAvg,C.text);tile(570,'LATEST AVG',d.curAvg,C.blue);
+  rrect(ctx,P,1110,920,460,44);ctx.fillStyle=C.surface;ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=3;ctx.stroke();
+  ctx.textBaseline='alphabetic';ctx.fillStyle=C.muted;ctx.font=`700 30px ${F}`;sp(4);ctx.fillText('EVERY RUN',P+40,1150);sp(0);
+  ctx.textAlign='right';ctx.font=`500 30px ${F}`;ctx.fillText('up = faster',P+920-40,1150);ctx.textAlign='left';
+  const runs=d.runs,ne=d.nEarlier,X0=190,X1=950,Y0=1150,Y1=1490;
+  const mn=Math.min(...runs),mx=Math.max(...runs),pad=(mx-mn)*0.2||500,lo=mn-pad,hi=mx+pad;
+  const xs=i=>X0+i/Math.max(1,runs.length-1)*(X1-X0),ys=t=>Y0+(t-lo)/(hi-lo)*(Y1-Y0);
+  [lo+(hi-lo)*0.08,(lo+hi)/2,hi-(hi-lo)*0.08].forEach(t=>{
+    ctx.save();ctx.strokeStyle='#D9D9D5';ctx.lineWidth=2;ctx.lineCap='round';ctx.setLineDash([3,9]);ctx.beginPath();ctx.moveTo(190,ys(t));ctx.lineTo(950,ys(t));ctx.stroke();ctx.restore();
+    ctx.fillStyle='#9A9A98';ctx.font=`400 26px ${F}`;ctx.textAlign='right';ctx.fillText(fmtShort(t),170,ys(t)+9);ctx.textAlign='left';
+  });
+  const bar=(i0,i1,v,c)=>{ctx.strokeStyle=c;ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(xs(i0),ys(v));ctx.lineTo(xs(i1),ys(v));ctx.stroke();};
+  bar(0,ne-1,d.prevAvgMs,'#9CA3AF');bar(ne,runs.length-1,d.curAvgMs,col);
+  ctx.save();ctx.globalAlpha=0.35;ctx.strokeStyle=C.text;ctx.lineWidth=5;ctx.lineJoin='round';ctx.lineCap='round';ctx.beginPath();runs.forEach((t,i)=>i?ctx.lineTo(xs(i),ys(t)):ctx.moveTo(xs(i),ys(t)));ctx.stroke();ctx.restore();
+  runs.forEach((t,i)=>{ctx.beginPath();ctx.arc(xs(i),ys(t),14,0,Math.PI*2);ctx.fillStyle=i>=ne?C.blue:'#9CA3AF';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.stroke();});
+  foot();return cv;
+}
+async function shareImproveImage(d){
+  const cv=await drawImproveImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-improvement.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My improvement on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-improvement.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+
 // --- Improvement stage-sheet card ---
-function StageImprovementCard({myAttempts,defaultOpen=false}){
+function StageImprovementCard({myAttempts,defaultOpen=false,stage}){
+  const [sharing,setSharing]=useState(false);
   const [open,setOpen]=useState(defaultOpen);
   const im=calcImprovement(myAttempts);
   if(!im){
@@ -2609,6 +2695,18 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
   const xa=xs(im.prevAvg),xb=xs(im.curAvg);
   const bestDrop=(Math.min(...im.prevRuns.map(r=>r.time_ms))-Math.min(...im.curRuns.map(r=>r.time_ms)))/1000;
   const tip=`You've got ${im.total} runs on this stage, and your best ${bestDrop>=0?'dropped by ':'is '}${Math.abs(bestDrop).toFixed(1)}s${bestDrop>=0?'.':' slower.'}`;
+  const shareStage=async()=>{
+    if(sharing||!stage)return;
+    setSharing(true);
+    try{
+      await shareImproveImage({kind:'stage',name:stage.name,diff:stage.difficulty||'blue',len:stageLengthM(stage),total:im.total,
+        date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),up,
+        headline:`${Math.abs(im.diffMs/1000).toFixed(1)}s ${up?'faster':'slower'}`,desc:im.desc,
+        prevAvg:formatTime(Math.round(im.prevAvg)),curAvg:formatTime(Math.round(im.curAvg)),prevAvgMs:im.prevAvg,curAvgMs:im.curAvg,
+        runs:[...im.prevRuns,...im.curRuns].map(r=>r.time_ms),nEarlier:im.prevRuns.length});
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
   const card=(name,avg,best,count)=>(
     <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}>
       <MiniLabel>{name.toUpperCase()}</MiniLabel>
@@ -2621,7 +2719,7 @@ function StageImprovementCard({myAttempts,defaultOpen=false}){
     <InsightTile
       open={open} onToggle={()=>setOpen(o=>!o)} title="Improvement" sub={im.sub}
       ring={<InsightRing pct={ringPct} color={color}><span style={{fontSize:11,letterSpacing:-0.4,fontWeight:800,color:C.text}}>{fmtPct(im.pct)}</span></InsightRing>}>
-      <div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than before</div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><div style={{fontSize:17,fontWeight:800,color}}>{Math.abs(im.diffMs/1000).toFixed(1)}s {up?'faster':'slower'} than before</div>{stage&&<button className="tap" disabled={sharing} onClick={shareStage} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}</div>
       <div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:6}}>{im.desc}, by average run time.</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,marginTop:12}}>
         {card(im.prevLong,im.prevAvg,im.prevBest,im.prevCount)}
@@ -2687,6 +2785,7 @@ const EmptyNote=({children})=><div style={{textAlign:"center",padding:"40px 20px
 const StageDiamond=({stage})=><DifficultyDiamond color={(DIFFICULTIES.find(d=>d.val===(stage.difficulty||'blue'))||DIFFICULTIES[0]).color} size={16}/>;
 
 function ImprovementScreen({rows}){
+  const [sharing,setSharing]=useState(false);
   const [sort,setSort]=useState('best');
   const [explain,setExplain]=useState(false);
   if(rows===null)return <EmptyNote>Loading…</EmptyNote>;
@@ -2696,6 +2795,16 @@ function ImprovementScreen({rows}){
   const up=overall>=0,oColor=up?C.green:C.red;
   const byPct=scored.slice().sort((a,b)=>b.im.pct-a.im.pct);
   const top=byPct[0],low=byPct[byPct.length-1];
+  const shareAll=async()=>{
+    if(sharing)return;
+    setSharing(true);
+    try{
+      await shareImproveImage({kind:'all',up,overall,pctText:fmtPct(overall),count:scored.length,
+        date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
+        rows:byPct.slice(0,4).map(r=>({name:r.stage.name,diff:r.stage.difficulty||'blue',up:r.im.diffMs>=0,text:(r.im.diffMs>=0?'-':'+')+Math.abs(r.im.diffMs/1000).toFixed(1)+'s'}))});
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
   const ordered=scored.slice().sort((a,b)=>sort==='best'?b.im.pct-a.im.pct:a.im.pct-b.im.pct).concat(rows.filter(r=>!r.im));
   const ex=scored[0].im;
   return(
@@ -2708,6 +2817,7 @@ function ImprovementScreen({rows}){
         </div>
         <div style={{fontSize:20,fontWeight:800,color:oColor,marginTop:14}}>{up?'Getting faster':'Slowing down'}</div>
         <div style={{fontSize:13,color:C.muted,marginTop:4,lineHeight:1.45}}>Your latest 3 runs against the ones before them, across {scored.length} stage{scored.length===1?'':'s'} with 5+ runs.</div>
+        <button className="tap" disabled={sharing} onClick={shareAll} style={{display:"inline-flex",alignItems:"center",gap:6,height:34,padding:"0 14px",marginTop:14,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>
       </div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:10,padding:"16px 16px 0"}}>
         <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12}}><MiniLabel>MOST IMPROVED</MiniLabel><div style={{fontSize:14,fontWeight:700,marginTop:6,color:C.text}}>{top.stage.name}</div><div style={{fontSize:12,color:top.im.pct>=0?C.green:C.red,fontWeight:600,marginTop:2}}>{fmtPct(top.im.pct)}</div></div>
@@ -3274,7 +3384,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 <StageConsistencyCard runs={myAttempts} cond={runCond.kinds}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
-<StageImprovementCard myAttempts={myAttempts}/>
+<StageImprovementCard myAttempts={myAttempts} stage={stage}/>
 <div style={{padding:"16px 16px 0"}}>
         
                 <button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
