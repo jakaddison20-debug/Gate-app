@@ -2016,10 +2016,6 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   );
   return(
     <div>
-      <div style={{display:"flex",gap:16,marginTop:12,fontSize:13,fontWeight:700,color:C.text}}>
-        <span style={{display:"flex",alignItems:"center",gap:6}}><span style={{width:16,height:3,borderRadius:2,background:C.blue}}/>You</span>
-        {theirs&&<span style={{display:"flex",alignItems:"center",gap:6}}><span style={{width:16,height:3,borderRadius:2,background:"#1A1A1A"}}/>{name}</span>}
-      </div>
       <div style={{marginTop:10,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,minHeight:theirs?96:80}}>
         {idx===null?<div style={{fontSize:13,color:C.mutedL,lineHeight:1.5}}>Drag the bar along the track to read your run{theirs?` against ${name}`:""}</div>:<>
           <div style={{fontSize:11,fontWeight:600,color:C.muted,marginBottom:6}}>{Math.round(L*idx/N).toLocaleString()} {distUnit}{g!==null&&<> · gradient <b style={{color:C.text}}>{g>0?"+":""}{Math.round(g)}%</b></>}</div>
@@ -2237,8 +2233,8 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const ringText=delta===null?`${Math.floor(youTime/60000)}:${String(Math.floor((youTime%60000)/1000)).padStart(2,"0")}`:level?"0.00":(ahead?"+":"-")+fmtDelta(delta);
   const ringFrac=delta===null||level?0:Math.abs(delta)/otherTime/0.10;
   const sub=mode==="me"
-    ?(selRun?(selRun===pbRun?`vs your PB · ${runLabel(selRun)}`:`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
-    :(target?`vs ${target.name} · P${target.pos}`:`Personal best · ${formatTime(pbRun.time_ms)}`);
+    ?(selRun?(selRun===pbRun?"vs your PB":`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
+    :(target?`vs ${String(target.name).split(" ")[0]}`:`Personal best · ${formatTime(pbRun.time_ms)}`);
 
   const ownReady=!!(ownTr&&ownTr.key===ownKey);
   const riderReady=mode!=="lb"||!target||!!(riderTr&&riderTr.id===targetId);
@@ -2298,12 +2294,36 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   }else if(pool.length===0){
     picker=<div style={{fontSize:12,color:C.muted,marginTop:14,lineHeight:1.45}}>No other riders have a time on this stage yet.</div>;
   }else{
-    picker=<>{hdr("COMPARE WITH A RIDER",`Fastest first · ${pool.length}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id===targetId?null:e.user_id)}/>))}</>;
+    picker=<>{hdr("COMPARE WITH",`${pool.length} rider${pool.length===1?"":"s"}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id===targetId?null:e.user_id)}/>))}</>;
   }
   const headline=delta===null
     ?<div style={{fontSize:18,fontWeight:800,color:C.text,marginTop:14}}>{mode==="me"?`Latest run · ${runLabel(latest)}${pbIsLatest?" · PB":""}`:"Your personal best"} · {formatTime(youTime)}</div>
     :<div style={{fontSize:18,fontWeight:800,color,marginTop:14}}>{level?`Level with ${phrase}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${phrase}`}</div>;
   const onlyRun=mode==="me"&&pbIsLatest&&others.length===0;
+  const vsCard=(()=>{
+    const canShare=delta!==null&&mineProf&&theirProf;
+    const youTag=mode==="lb"?"PB":`Latest · ${runLabel(latest)}${pbIsLatest?" · PB":""}`;
+    const otherName=mode==="lb"?(target?target.name:""):(selRun?(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`):"");
+    const row=(col,name,tag,time)=>(
+      <div style={{display:"flex",alignItems:"center",gap:10,height:34}}>
+        <span style={{width:22,height:5,borderRadius:3,background:col,flexShrink:0}}/>
+        <span style={{flex:1,minWidth:0,fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}{tag&&<span style={{fontSize:12.5,fontWeight:500,color:C.muted,marginLeft:5}}>{tag}</span>}</span>
+        <span style={{fontSize:17,fontWeight:800,letterSpacing:-0.3,color:C.text}}>{formatTime(time)}</span>
+      </div>
+    );
+    return(
+      <div style={{marginTop:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:32,marginBottom:8}}>
+          {delta===null
+            ?<div style={{fontSize:12,color:C.muted,lineHeight:1.4}}>{onlyRun?"Your only run on this stage so far.":"Tap a time below to compare it. Tap it again to clear."}</div>
+            :<div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4,lineHeight:1,color}}>{level?"Level":<>{fmtDelta(delta)}<span style={{fontSize:13,fontWeight:700,letterSpacing:0,marginLeft:3}}>s {ahead?"ahead":"behind"}</span></>}</div>}
+          {canShare&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}
+        </div>
+        {row(C.blue,"You",youTag,youTime)}
+        {delta!==null&&row("#1A1A1A",otherName,mode==="lb"&&target?`P${target.pos}`:"",otherTime)}
+      </div>
+    );
+  })();
   const blurb=delta===null
     ?onlyRun?"Your only run on this stage so far.":`Tap a time below to compare it with ${mode==="me"?"this run":"your best"}. Tap it again to clear.`
     :mode==="me"?`Your latest run compared with ${phrase}.`:`Your personal best compared with ${target.name}'s fastest time on this stage.`;
@@ -2324,8 +2344,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
               <button key={v} className="tap" onClick={()=>setMode(v)} style={{flex:1,padding:"6px 10px",borderRadius:6,background:mode===v?"#fff":"none",border:"none",fontSize:12,fontWeight:mode===v?600:400,color:mode===v?C.text:C.muted,boxShadow:mode===v?"0 1px 3px rgba(0,0,0,0.1)":"none"}}>{l}</button>
             ))}
           </div>
-          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><div style={{flex:1,minWidth:0}}>{headline}</div>{delta!==null&&mineProf&&theirProf&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,marginTop:8,height:34,display:"flex",alignItems:"center",gap:6,padding:"0 12px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}</div>
-          <div style={{fontSize:12,color:C.muted,marginTop:4,lineHeight:1.45}}>{blurb}</div>
+          {vsCard}
           {picker}
           {chart}
         </div>
