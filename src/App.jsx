@@ -1663,6 +1663,93 @@ function consistencyFromRunsC(runs,kinds){
   const score=improving?100:Math.round(consistencyPctScore(pct));
   return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,pct,mean,best:Math.min(...kept),worst:Math.max(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:kd(r),at:r.created_at})),runsUsed:m,totalRuns:runs.length,dropped:last.length-m,basis,avgGapMs:avgDevMs,avg:mean};
 }
+// Consistency share cards (story size, 1080 x 1920): all stages, and one stage
+async function drawConsImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const box=(x,y,w,h,r,fill,bd,bw,dash)=>{rrect(ctx,x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill();}if(bd){ctx.lineWidth=bw||3;ctx.strokeStyle=bd;if(dash)ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);}};
+  const ring=(cx,cy,r,sw,score)=>{ctx.lineWidth=sw;ctx.lineCap='round';ctx.strokeStyle='#E6E6E6';ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();ctx.strokeStyle=C.blue;ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.max(0.01,score/100));ctx.stroke();ctx.lineCap='butt';};
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  T('Rivl',P+90,244,70,`800 58px ${F}`,C.text,'left',5);
+  T(d.date,W-P,254,46,`600 38px ${F}`,C.muted,'right');
+  T('CONSISTENCY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  const dcol=c=>(DIFFICULTIES.find(x=>x.val===c)||DIFFICULTIES[0]);
+  if(d.kind==='all'){
+    T(d.label,P,440,130,`800 108px ${F}`,C.text,'left',-2);
+    T(d.sub,P,586,52,`500 42px ${F}`,C.muted);
+    ring(540,890,185,30,d.score);
+    T(String(d.score),540,789,168,`800 140px ${F}`,C.text,'center',-3);
+    T('OUT OF 100',540,960,34,`700 28px ${F}`,C.muted,'center',4);
+    T('MOST CONSISTENT',P,1130,36,`700 30px ${F}`,C.muted,'left',4);
+    d.rows.forEach((r,i)=>{
+      const y=1190+i*98,dc=dcol(r.diff).color;
+      box(P,y,920,84,24,C.surface,C.border,3);
+      drawDiffDiamond(ctx,112,y+42,40,dc);
+      ctx.font=`800 40px ${F}`;const sw=ctx.measureText(String(r.score)).width;
+      ctx.font=`600 30px ${F}`;const lw=ctx.measureText(r.label).width;
+      const nx=DOUBLE_COLORS.includes(dc)?186:170;
+      ctx.font=`700 40px ${F}`;
+      T(fit(r.name,W-112-sw-24-lw-24-nx),nx,y+17,50,`700 40px ${F}`,C.text);
+      T(String(r.score),W-112,y+15,50,`800 40px ${F}`,C.text,'right');
+      T(r.label,W-200,y+22,40,`600 30px ${F}`,C.muted,'right');
+    });
+  }else{
+    const dsz=100,dc=dcol(d.diff);
+    let fs=108;ctx.font=`800 ${fs}px ${F}`;sp(-2);const maxW=W-P*2-dsz-40;
+    while(fs>64&&ctx.measureText(d.name).width>maxW){fs-=4;ctx.font=`800 ${fs}px ${F}`;}
+    const nm=fit(d.name,maxW);const nw=ctx.measureText(nm).width;sp(0);
+    T(nm,P,440,130,`800 ${fs}px ${F}`,C.text,'left',-2);
+    drawDiffDiamond(ctx,P+nw+26,506,dsz,dc.color);
+    T(`${formatDist(d.len)} · ${dc.label} · last ${d.runs.length} runs`,P,586,52,`500 42px ${F}`,C.muted);
+    ring(210,820,119,22,d.score);
+    T(String(d.score),210,758,120,`800 100px ${F}`,C.text,'center',-3);
+    ctx.font=`800 84px ${F}`;sp(-2);let lf=84;while(lf>48&&ctx.measureText(d.label).width>W-P-380){lf-=4;ctx.font=`800 ${lf}px ${F}`;}sp(0);
+    T(d.label,380,706,100,`800 ${lf}px ${F}`,C.text,'left',-2);
+    T(d.gap,380,812,52,`500 42px ${F}`,C.muted);
+    T('Average '+d.avg,380,870,52,`500 42px ${F}`,C.muted);
+    box(P,1010,920,560,44,C.surface,C.border,3);
+    d.runs.forEach((r,i)=>{
+      const y=1040+i*104;
+      if(i){ctx.fillStyle=C.border;ctx.fillRect(120,y-6,840,3);}
+      T(r.date,120,y+20,50,`600 40px ${F}`,C.text);
+      if(r.cond){
+        ctx.font=`700 28px ${F}`;const pw=Math.ceil(ctx.measureText(r.cond.l).width)+46;
+        box(290+1.5,y+22+1.5,pw-3,45,22.5,r.cond.bg,r.cond.bd,3);
+        T(r.cond.l,290+pw/2,y+22,48,`700 28px ${F}`,r.cond.c,'center');
+      }
+      T(r.time,470,y+16,56,`800 46px ${F}`,C.text,'left',-1);
+      ctx.font=`700 30px ${F}`;const dw=Math.ceil(ctx.measureText(r.d).width)+50;
+      if(r.out){
+        ctx.font=`600 30px ${F}`;const ow=Math.ceil(ctx.measureText('Left out').width)+50;
+        box(960-ow+1.5,y+20+1.5,ow-3,49,24.5,'#fff','#D6D6D6',3,[8,6]);
+        T('Left out',960-ow/2,y+20,52,`600 30px ${F}`,'#9A9A9A','center');
+      }else{
+        box(960-dw+1.5,y+20+1.5,dw-3,49,24.5,r.best?'#EFF6FF':'#fff',r.best?'#BFDBFE':C.border,3);
+        T(r.d,960-dw/2,y+20,52,`700 30px ${F}`,r.best?C.blue:C.text,'center');
+      }
+    });
+  }
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareConsImage(d){
+  const cv=await drawConsImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-consistency.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My consistency on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-consistency.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+
 // The run list inside the Consistency card: newest first, with the weather condition of each run
 function ConsistencyRunList({res,foot}){
   const n=res.runs.length,b=res.basis;
@@ -1774,10 +1861,23 @@ function ConsistencyRing({score,size=54,stroke=5,fontSize=18,label,color:ringCol
     </div>
   );
 }
-function StageConsistencyCard({runs,cond,wet,onToggleWet}){
+function StageConsistencyCard({runs,cond,wet,onToggleWet,stage}){
   const [open,setOpen]=useState(false);
+  const [sharing,setSharing]=useState(false);
   if(!runs||runs.length===0)return null;
   const res=consistencyFromRunsC(runs,cond);
+  const shareStage=async()=>{
+    if(sharing||!stage||!res)return;
+    setSharing(true);
+    try{
+      const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+      await shareConsImage({kind:"stage",name:stage.name,diff:stage.difficulty||"blue",len:stageLengthM(stage),
+        date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:res.score,label:res.label,
+        gap:res.improving?"Each run faster":`${fmtSecs(res.avgDevMs)} from your average`,avg:formatTime(Math.round(res.mean)),
+        runs:[...res.runs].reverse().map(x=>{const isBest=!x.out&&x.t===res.best,dd=(x.t-res.mean)/1000;return{date:dayOf(x.at),cond:x.k?TRAIL_LOOK[x.k]:null,time:formatTime(x.t),out:!!x.out,best:isBest,d:x.out?"Left out":`${dd>=0?"+":"−"}${Math.abs(dd).toFixed(1)}s${isBest?" · best":""}`};})});
+    }catch(e){console.log("share failed",e);}
+    setSharing(false);
+  };
   if(!res||res.tooShort||res.notYet){const left=CONS_RUNS-((res&&res.have)||0);return(
     <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,padding:"14px 16px",border:`1px solid ${C.border}`,fontSize:13,color:C.muted}}>{res&&res.tooShort?"Consistency is only scored on stages over 30 seconds":`Ride this stage ${left} more time${left===1?"":"s"} to get your consistency score`}</div>
   );}
@@ -1793,7 +1893,8 @@ function StageConsistencyCard({runs,cond,wet,onToggleWet}){
       </button>
       {open&&(
         <div style={{padding:"0 16px 14px"}}>
-<ConsistencyRunList res={res} foot/>
+{stage&&<div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}><button className="tap" disabled={sharing} onClick={shareStage} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button></div>}
+          <ConsistencyRunList res={res} foot/>
           {onToggleWet&&(()=>{const days=[];[...runs].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).forEach(r=>{const k=wetKey(r.created_at);if(!days.includes(k))days.push(k);});return(<div style={{marginTop:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:6}}>Mark wet days</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{days.slice(0,6).map(k=>{const on=wet&&wet.has(k);const[yy,mm,dd]=k.split("-").map(Number);return <button key={k} className="tap" onClick={()=>onToggleWet(k)} style={{padding:"6px 10px",borderRadius:10,border:`1px solid ${on?C.blue:C.border}`,background:on?"#EFF6FF":"#fff",fontSize:12,fontWeight:600,color:on?C.blue:C.muted}}>{new Date(yy,mm-1,dd).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}{on?" · Wet":""}</button>;})}</div></div>);})()}
         </div>
       )}
@@ -2353,9 +2454,97 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   );
 }
 
+// Progress share card (story size, 1080 x 1920): your run line, or the Top 5 best-time chart
+async function drawProgressImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const TB=(t,x,y,font,col,al)=>{ctx.textBaseline='alphabetic';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;ctx.fillText(t,x,y);ctx.textAlign='left';};
+  const dm=iso=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+  const dc=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]);
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.textBaseline='top';ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  T('PROGRESS',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  const dsz=100;
+  let fs=108;ctx.font=`800 ${fs}px ${F}`;sp(-2);const maxW=W-P*2-dsz-40;
+  while(fs>64&&ctx.measureText(d.name).width>maxW){fs-=4;ctx.font=`800 ${fs}px ${F}`;}
+  const nm=fit(d.name,maxW);const nw=ctx.measureText(nm).width;sp(0);
+  T(nm,P,440,130,`800 ${fs}px ${F}`,C.text,'left',-2);
+  drawDiffDiamond(ctx,P+nw+26,506,dsz,dc.color);
+  const panel=(x,y,w,h)=>{rrect(ctx,x+1.5,y+1.5,w-3,h-3,44);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();};
+  if(d.kind==='you'){
+    const t=d.runs.map(r=>r.t),n=t.length,first=t[0],last=t[n-1],best=Math.min(...t),delta=first-last,good=delta>0;
+    T(`${formatDist(d.len)} · ${dc.label} · ${n} runs`,P,586,52,`500 42px ${F}`,C.muted);
+    if(delta===0)T('Level with your first run',P,650,84,`800 68px ${F}`,C.text,'left',-1.5);
+    else{T(`${(Math.abs(delta)/1000).toFixed(2)}s ${good?'faster':'slower'}`,P,650,84,`800 68px ${F}`,good?C.green:C.red,'left',-1.5);T('than your first run',P,744,52,`500 42px ${F}`,C.muted);}
+    panel(80,826,920,594);
+    const ox=80,oy=826,mn=Math.min(...t),mx=Math.max(...t),rg=(mx-mn)||1,X0=80,X1=840,Y0=90,Y1=420;
+    const pts=t.map((v,i)=>[ox+X0+i/(n-1)*(X1-X0),oy+Y0+(v-mn)/rg*(Y1-Y0)]);
+    ctx.save();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.setLineDash([6,12]);
+    for(let i=0;i<4;i++){const y=oy+Y0+i/3*(Y1-Y0);ctx.beginPath();ctx.moveTo(ox+40,y);ctx.lineTo(ox+880,y);ctx.stroke();}
+    ctx.restore();
+    ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.lineWidth=8;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=C.blue;ctx.stroke();
+    pts.forEach((p,i)=>{ctx.beginPath();if(i===n-1){ctx.arc(p[0],p[1],17,0,Math.PI*2);ctx.fillStyle=C.blue;ctx.fill();}else{ctx.arc(p[0],p[1],11,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=5;ctx.strokeStyle=C.blue;ctx.stroke();}});
+    TB(formatTime(first),pts[0][0]+4,pts[0][1]+(good?58:-34),`700 34px ${F}`,C.muted);
+    TB(formatTime(last),pts[n-1][0]+10,pts[n-1][1]+(good?-34:58),`800 38px ${F}`,C.blue,'right');
+    TB(dm(d.runs[0].at),ox+40,oy+560,`600 30px ${F}`,C.muted);
+    TB(dm(d.runs[n-1].at),ox+880,oy+560,`600 30px ${F}`,C.muted,'right');
+    [[formatTime(first),'First run'],[formatTime(best),'Best'],[formatTime(last),'Latest']].forEach((v,i)=>{
+      const x=P+i*325,y=1466;
+      rrect(ctx,x+1.5,y+1.5,267,101,24);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();
+      T(v[0],x+135,y+14,50,`800 40px ${F}`,C.text,'center');
+      T(v[1],x+135,y+64,32,`600 26px ${F}`,C.muted,'center');
+    });
+  }else{
+    T(`${formatDist(d.len)} · ${dc.label} · top 5 best times`,P,586,52,`500 42px ${F}`,C.muted);
+    panel(80,690,920,850);
+    const ox=80,oy=760,L=330,R=730,TT=60,B=640;
+    const S=d.series,dates=S.flatMap(s=>s.pts.map(p=>new Date(p.at).getTime())),minD=Math.min(...dates),maxD=Math.max(...dates,Date.now());
+    const vals=S.flatMap(s=>s.pts.map(p=>p.t));let dmin=Math.min(...vals),dmax=Math.max(...vals);
+    if(dmax===dmin){dmin-=1000;dmax+=1000;}const pad=(dmax-dmin)*.04;dmin-=pad;dmax+=pad;
+    const xs=dt=>ox+(maxD===minD?(L+R)/2:L+(new Date(dt).getTime()-minD)/(maxD-minD)*(R-L)),ys=v=>oy+TT+(v-dmin)/(dmax-dmin)*(B-TT);
+    ctx.save();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.setLineDash([4,12]);
+    for(let i=0;i<6;i++){const tk=minD+(maxD-minD)*(i/5),x=xs(tk);ctx.beginPath();ctx.moveTo(x,oy+TT-20);ctx.lineTo(x,oy+B+10);ctx.stroke();TB(new Date(tk).toLocaleDateString('en-GB',{month:'short'}),x,oy+B+64,`600 28px ${F}`,'#9A9A9A',i===0?'left':'center');}
+    ctx.restore();
+    [...S].reverse().forEach(s=>{
+      ctx.beginPath();ctx.moveTo(xs(s.pts[0].at),ys(s.pts[0].t));
+      for(let i=1;i<s.pts.length;i++){ctx.lineTo(xs(s.pts[i].at),ys(s.pts[i-1].t));ctx.lineTo(xs(s.pts[i].at),ys(s.pts[i].t));}
+      ctx.lineTo(ox+R,ys(s.pts[s.pts.length-1].t));
+      ctx.lineWidth=s.me?10:6;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=s.color;ctx.stroke();
+    });
+    S.forEach(s=>{ctx.beginPath();ctx.arc(ox+R,ys(s.pts[s.pts.length-1].t),s.me?14:10,0,Math.PI*2);ctx.fillStyle=s.color;ctx.fill();});
+    const coll=items=>{const a=[...items].sort((x,y)=>x.y-y.y).map(i=>({...i,ly:i.y}));for(let i=1;i<a.length;i++)if(a[i].ly<a[i-1].ly+52)a[i].ly=a[i-1].ly+52;return a;};
+    coll(S.map(s=>({y:ys(s.pts[s.pts.length-1].t),c:s.color,tx:formatTime(s.pts[s.pts.length-1].t),me:s.me}))).forEach(l=>{
+      if(Math.abs(l.ly-l.y)>4){ctx.beginPath();ctx.moveTo(ox+R+14,l.y);ctx.lineTo(ox+R+26,l.ly);ctx.lineWidth=3;ctx.strokeStyle=l.c;ctx.globalAlpha=.5;ctx.stroke();ctx.globalAlpha=1;}
+      TB(l.tx,ox+R+34,l.ly+12,`${l.me?800:700} ${l.me?36:34}px ${F}`,l.c);
+    });
+    ctx.font=`600 34px ${F}`;
+    coll(S.map(s=>({y:ys(s.pts[0].t),c:s.color,tx:s.name,me:s.me}))).forEach(l=>{ctx.font=`${l.me?800:600} 34px ${F}`;TB(fit(l.tx,270),ox+L-30,l.ly+12,`${l.me?800:600} 34px ${F}`,l.c,'right');});
+  }
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareProgressImage(d){
+  const cv=await drawProgressImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-progress.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My progress on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-progress.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
 function StageProgressCard({stage,user,lb,myAttempts}){
   const [view,setView]=useState('you');
   const [topSeries,setTopSeries]=useState(null);
+  const [sharing,setSharing]=useState(false);
   const [tappedIdx,setTappedIdx]=useState(null);
 
   const top5Ids=useMemo(()=>(lb||[]).slice(0,5).map(e=>e.user_id).join(','),[lb]);
@@ -2376,10 +2565,21 @@ function StageProgressCard({stage,user,lb,myAttempts}){
   },[top5Ids,stage.id]);
 
   if((!myAttempts||myAttempts.length===0)&&(!lb||lb.length===0))return null;
+  const canShare=view==='you'?!!(myAttempts&&myAttempts.length>=2):!!(topSeries&&topSeries.some(s=>s.points.length>0));
+  const shareProgress=async()=>{
+    if(sharing||!canShare)return;
+    setSharing(true);
+    try{
+      await shareProgressImage({kind:view==='you'?'you':'top',name:stage.name,diff:stage.difficulty||'blue',len:stageLengthM(stage),date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
+        runs:(myAttempts||[]).map(a=>({t:a.time_ms,at:a.created_at})),
+        series:(topSeries||[]).filter(s=>s.points.length>0).map(s=>({name:s.name,color:s.color,me:s.name==='You',pts:s.points.map(p=>({t:p.time_ms,at:p.date}))}))});
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
 
   const Header=(
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-      <div style={{fontSize:14,fontWeight:700,color:C.text}}>Progress</div>
+      <div style={{display:"flex",alignItems:"center",gap:10}}><div style={{fontSize:14,fontWeight:700,color:C.text}}>Progress</div>{canShare&&<button className="tap" disabled={sharing} onClick={shareProgress} style={{flexShrink:0,height:28,display:"flex",alignItems:"center",gap:5,padding:"0 10px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:10,color:C.text,fontSize:12,fontWeight:700}}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}</div>
       <SegControl options={[{val:'you',label:'You'},{val:'top5',label:'Top 5'}]} value={view} onChange={v=>{setView(v);setTappedIdx(null);}}/>
     </div>
   );
@@ -3250,7 +3450,7 @@ function StageInfoRow({stage,units,heightUnit}){
   );
 }
 
-    function StageDetailSheet({stage,onClose,onRace,onOpenSections,user,onRename,units,heightUnit,onDelete}){
+    function StageDetailSheet({stage,onClose,onRace,onOpenSections,user,onRename,units,heightUnit,onDelete,saved,onToggleToRide}){
     const [lb,setLb]=useState([]);
     const [lbAll,setLbAll]=useState([]);
 const [rank,setRank]=useState({total:0,myPos:0});
@@ -3338,7 +3538,7 @@ if(lbFiltered){
 {builtBy&&<><span style={{color:C.mutedL}}>·</span><span>Built by <span style={{fontWeight:600,color:C.text}}>{builtBy}</span></span></>}
 </div>
 </div>
-<button className="tap" onClick={onClose} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",color:C.text,fontSize:13}}>Close</button>
+<div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>{onToggleToRide&&!stage.time&&myAttempts.length===0&&<button className="tap" aria-label={saved?"Remove from To ride":"Add to To ride"} onClick={()=>onToggleToRide(stage)} style={{width:32,height:32,display:"flex",alignItems:"center",justifyContent:"center",background:saved?"#EFF4FF":C.surface,border:`1px solid ${saved?"#BFDBFE":C.border}`,borderRadius:8,padding:0}}><BookmarkIcon on={saved} size={18}/></button>}<button className="tap" onClick={onClose} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",color:C.text,fontSize:13}}>Close</button></div>
 </div>
 {editingName&&isCreator&&(
 <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:12,marginBottom:16}}>
@@ -3381,7 +3581,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
-<StageConsistencyCard runs={myAttempts} cond={runCond.kinds}/>
+<StageConsistencyCard runs={myAttempts} cond={runCond.kinds} stage={stage}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
 <StageImprovementCard myAttempts={myAttempts} stage={stage}/>
@@ -5980,6 +6180,74 @@ function H2hStageCard({c,s,otherName,user,units,heightUnit}){
   );
 }
 
+// Head to head share card (story size, 1080 x 1920)
+function loadShareImg(url){
+  return new Promise(res=>{
+    if(!url)return res(null);
+    const im=new Image();im.crossOrigin='anonymous';
+    const t=setTimeout(()=>res(null),4000);
+    im.onload=()=>{clearTimeout(t);res(im);};
+    im.onerror=()=>{clearTimeout(t);res(null);};
+    im.src=url;
+  });
+}
+async function drawH2hImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const imgs=await Promise.all(d.cols.map(c=>loadShareImg(c.url)));
+  ctx.textBaseline='top';
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('HEAD TO HEAD',P,384);sp(0);
+  let ts=108;ctx.font=`800 ${ts}px ${F}`;sp(-2);while(ts>60&&ctx.measureText(d.title).width>W-P*2){ts-=4;ctx.font=`800 ${ts}px ${F}`;}
+  ctx.fillStyle=C.text;ctx.fillText(d.title,P,452+(108-ts)*0.5);sp(0);
+  if(d.sub){ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(d.sub,P,586);}
+  if(d.gapText){ctx.fillStyle=d.gapTone==='ahead'?C.green:C.red;ctx.font=`800 68px ${F}`;sp(-1.5);ctx.fillText(d.gapText,P,664);sp(0);}
+  const py=800,bot=1560,mid=t=>t+(bot-t)/2;
+  const crown=(x,y,w,col)=>{ctx.save();ctx.translate(x,y);ctx.scale(w/24,w/24);ctx.fillStyle=col;ctx.strokeStyle=col;ctx.lineWidth=1;ctx.lineJoin='round';const p=new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z');ctx.fill(p);ctx.stroke(p);rrect(ctx,3,17,17,2.6,1);ctx.fill();ctx.restore();};
+  d.cols.forEach((c,i)=>{
+    const first=c.pos===1,x=i===0?300:780;
+    const r=first?104:84,cy=py+(first?130:232);
+    const ring=first?'#C9A227':'#AEB2B8';
+    ctx.beginPath();ctx.arc(x,cy,r+5,0,Math.PI*2);ctx.lineWidth=10;ctx.strokeStyle=ring;ctx.stroke();
+    ctx.save();ctx.beginPath();ctx.arc(x,cy,r,0,Math.PI*2);ctx.clip();
+    const im=imgs[i];
+    if(im&&im.naturalWidth){const s=Math.max(2*r/im.naturalWidth,2*r/im.naturalHeight),w=im.naturalWidth*s,h=im.naturalHeight*s;ctx.drawImage(im,x-w/2,cy-h/2,w,h);}
+    else{ctx.fillStyle='#E6E6E6';ctx.fillRect(x-r,cy-r,2*r,2*r);ctx.fillStyle=C.muted;ctx.font=`800 ${Math.round(r*0.8)}px ${F}`;ctx.textAlign='center';ctx.textBaseline='middle';sp(0);ctx.fillText(c.ini,x,cy+2);ctx.textAlign='left';ctx.textBaseline='top';}
+    ctx.restore();
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    const ny=py+(first?260:346)+(first?29:28);
+    ctx.fillStyle=C.text;ctx.font=`${first?800:700} ${first?48:46}px ${F}`;ctx.fillText(fit(c.name,440),x,ny);
+    ctx.fillStyle=C.muted;ctx.font=`500 36px ${F}`;ctx.fillText(`${c.wins} stage${c.wins===1?'':'s'}`,x,ny+60);
+    const top=py+(first?388:474),bg=first?'#FDF9E8':'#F5F5F5',bd=first?'#EDE0A6':'#E6E6E6',cc=first?'#C9A227':'#AEB2B8';
+    ctx.beginPath();ctx.moveTo(x-190,bot);ctx.lineTo(x-190,top+30);ctx.arcTo(x-190,top,x-160,top,30);ctx.lineTo(x+160,top);ctx.arcTo(x+190,top,x+190,top+30,30);ctx.lineTo(x+190,bot);
+    ctx.fillStyle=bg;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=bd;ctx.stroke();
+    const m=mid(top);crown(x-38,m-82,76,cc);
+    ctx.fillStyle=C.text;ctx.font=`800 64px ${F}`;sp(-1);ctx.fillText('P'+c.pos,x,m+16);sp(0);
+    ctx.textAlign='left';ctx.textBaseline='top';
+  });
+  ctx.fillStyle=C.border;ctx.fillRect(P,bot,W-P*2,3);
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareH2hImage(d){
+  const cv=await drawH2hImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-head-to-head.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My head to head on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-head-to-head.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+
 function H2hPodium({sum,otherName,meName,meAvatar,otherAvatar,bare}){
   const draw=sum.winner==="draw";
   const meFirst=sum.winner!=="them";
@@ -6004,6 +6272,7 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
   const [confirming,setConfirming]=useState(false);
   const [busy,setBusy]=useState(false);
   const [shared,setShared]=useState(false);
+  const [sharingImg,setSharingImg]=useState(false);
   const done=c.status==="finished";
   const name=c.other_name||"Rider";
   const load=useCallback(()=>{supabase.rpc("get_challenge_runs",{p_id:c.id}).then(({data,error})=>{if(!error&&Array.isArray(data))setRuns(data);else if(error)setRuns(r=>r||[]);});},[c.id]);
@@ -6034,6 +6303,21 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
     if(navigator.share){navigator.share({title:"Rivl head to head",text:t}).catch(()=>{});}
     else if(navigator.clipboard){navigator.clipboard.writeText(t).then(()=>alert("Copied"));}
   };
+  const shareCard=async()=>{
+    if(sharingImg)return;
+    setSharingImg(true);
+    try{
+      const draw=sum.winner==="draw",meFirst=sum.winner!=="them";
+      const me={name:"You",ini:"ME",wins:sum.meWins,pos:draw||meFirst?1:2,url:meAvatar||null};
+      const th={name:name,ini:initials(name),wins:sum.themWins,pos:draw||!meFirst?1:2,url:c.other_avatar||null};
+      await shareH2hImage({date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),
+        title:sum.winner==="me"?"You won":sum.winner==="them"?`${name} won`:"Draw",
+        sub:sum.both>0?`Stages won ${scoreText}`:"",
+        gapText:sum.both>0&&sum.gap!==0?`${(Math.abs(sum.gap)/1000).toFixed(2)}s ${sum.gap<0?"ahead":"behind"}`:"",gapTone:sum.gap<0?"ahead":"behind",
+        cols:me.pos<=th.pos?[me,th]:[th,me]});
+    }catch(e){console.log("share failed",e);}
+    setSharingImg(false);
+  };
   const leadPill=sum.both>0?<H2hPill d={sum.gap}/>:null;
   const soft={width:"100%",background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:600};
   const main={width:"100%",background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700};
@@ -6046,7 +6330,7 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
           <div style={{fontSize:17,fontWeight:700,color:C.text}}>You vs {name}</div>
           <div style={{fontSize:12,color:C.muted}}>{done?"Finished":h2hLeft(c.ends_at)}</div>
         </div>
-        {!done&&<button className="tap" onClick={shareText} style={{background:"none",border:"none",padding:6}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg></button>}
+        {done&&<button className="tap" disabled={sharingImg} onClick={shareCard} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharingImg?"Making…":"Share"}</button>}{!done&&<button className="tap" onClick={shareText} style={{background:"none",border:"none",padding:6}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg></button>}
       </div>
 
       <div style={{flex:1,overflowY:"auto"}}>
@@ -7718,6 +8002,7 @@ function FatigueScreen({grouped,descents}){
 }
 
 function ConsistencyView({data}){
+  const [sharing,setSharing]=useState(false);
   const [sortBest,setSortBest]=useState(true);
   const [showAll,setShowAll]=useState(false);
   const [openId,setOpenId]=useState(null);
@@ -7727,6 +8012,16 @@ function ConsistencyView({data}){
   const shown=showAll?rows:rows.slice(0,5);
   const unscored=[...(data.unscored||[])].sort((a,b)=>b.have-a.have);
   const avgSec=rows.length?rows.reduce((a,r)=>a+r.avgDevMs,0)/rows.length/1000:0;
+  const shareAll=async()=>{
+    if(sharing||data.overall===null)return;
+    setSharing(true);
+    try{
+      await shareConsImage({kind:"all",date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:data.overall,label:consistencyLabel(data.overall),
+        sub:`About ${avgSec.toFixed(1)}s either side of your average`,
+        rows:[...rows].sort((a,b)=>b.score-a.score).slice(0,4).map(r=>({name:r.name,diff:r.difficulty,score:r.score,label:r.label}))});
+    }catch(e){console.log("share failed",e);}
+    setSharing(false);
+  };
   const chev=(deg,col)=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={col} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,transform:`rotate(${deg}deg)`,transition:"transform 0.2s"}}><path d="M6 9l6 6 6-6"/></svg>;
   const box={margin:"0 16px",border:`1px solid ${C.border}`,borderRadius:16,overflow:"hidden"};
   const head=(t,right,pt)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:`${pt||24}px 16px 6px`}}><span style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>{t}</span>{right}</div>;
@@ -7740,6 +8035,7 @@ function ConsistencyView({data}){
           <div style={{display:"flex",justifyContent:"center"}}><ConsistencyRing score={data.overall} size={140} stroke={8} fontSize={44} label="OUT OF 100" color={C.blue}/></div>
           <div style={{fontSize:24,fontWeight:800,color:C.text,marginTop:14}}>{consistencyLabel(data.overall)}</div>
           <div style={{fontSize:14,color:C.muted,lineHeight:1.45,margin:"8px auto 0",maxWidth:290}}>Your runs usually land about {avgSec.toFixed(1)}s either side of your average time.</div>
+          <button className="tap" disabled={sharing} onClick={shareAll} style={{display:"inline-flex",alignItems:"center",gap:6,height:34,padding:"0 14px",marginTop:14,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>
         </div>
       )}
       {rows.length>0&&<>
@@ -9338,6 +9634,78 @@ async function shareCourseImage(d){
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 
+// Race day share card (story size, 1080 x 1920)
+async function drawRaceImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const imgs=await Promise.all(d.top.map(r=>loadShareImg(r.avatar)));
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.textBaseline='top';ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  T('RACE DAY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  let ts=108;ctx.font=`800 ${ts}px ${F}`;sp(-2);while(ts>60&&ctx.measureText(d.course).width>W-P*2){ts-=4;ctx.font=`800 ${ts}px ${F}`;}sp(0);
+  T(fit(d.course,W-P*2),P,440+(108-ts)*0.5,130,`800 ${ts}px ${F}`,C.text,'left',-2);
+  T(`${d.count} stage${d.count===1?'':'s'} · ${d.date}`,P,586,52,`500 42px ${F}`,C.muted);
+  const solo=d.n<2,extra=!solo&&d.pos>3,hasGap=d.gap!=null;
+  if(hasGap){const good=d.gap<=0;T(`${(Math.abs(d.gap)/1000).toFixed(2)}s ${good?'clear of 2nd':'behind 1st'}`,P,650,84,`800 68px ${F}`,good?C.green:C.red,'left',-1.5);}
+  if(extra){
+    rrect(ctx,P,746,W-P*2,80,24);ctx.fillStyle='#FFF4E6';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#F5A55A';ctx.stroke();
+    T('P'+d.pos,P+32,761,50,`800 40px ${F}`,C.text);
+    T(`You finished ${ordinal(d.pos)} of ${d.n} riders`,P+120,761,50,`600 40px ${F}`,C.text);
+  }else T(solo?'First on this course':`You finished ${ordinal(d.pos)} of ${d.n} riders`,P,hasGap?744:650,52,`500 42px ${F}`,C.muted);
+  // podium: P2 left, P1 centre, P3 right (same as the results screen)
+  const py=850,bot=1440;
+  const spec={1:{x:540,r:90,cy:py+100,ny:py+215,top:py+330,ring:'#C9A227',bg:'#FDF9E8',bd:'#EDE0A6'},2:{x:215,r:74,cy:py+145,ny:py+260,top:py+375,ring:'#AEB2B8',bg:'#F5F5F5',bd:'#E6E6E6'},3:{x:865,r:74,cy:py+190,ny:py+305,top:py+420,ring:'#AD8158',bg:'#F5F5F5',bd:'#E6E6E6'}};
+  const cc={1:'#C9A227',2:'#AEB2B8',3:'#AD8158'};
+  const crown=(x,y,w,col)=>{ctx.save();ctx.translate(x,y);ctx.scale(w/24,w/24);ctx.fillStyle=col;ctx.strokeStyle=col;ctx.lineWidth=1;ctx.lineJoin='round';const p=new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z');ctx.fill(p);ctx.stroke(p);rrect(ctx,3,17,17,2.6,1);ctx.fill();ctx.restore();};
+  d.top.forEach((r,i)=>{
+    const k=i+1,s=spec[k];if(!s)return;
+    const isMe=r.id===d.meId;
+    ctx.beginPath();ctx.arc(s.x,s.cy,s.r+5,0,Math.PI*2);ctx.lineWidth=10;ctx.strokeStyle=s.ring;ctx.stroke();
+    ctx.save();ctx.beginPath();ctx.arc(s.x,s.cy,s.r,0,Math.PI*2);ctx.clip();
+    const im=imgs[i];
+    if(im&&im.naturalWidth){const sc=Math.max(2*s.r/im.naturalWidth,2*s.r/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;ctx.drawImage(im,s.x-w/2,s.cy-h/2,w,h);}
+    else{ctx.fillStyle='#E6E6E6';ctx.fillRect(s.x-s.r,s.cy-s.r,2*s.r,2*s.r);T(isMe?'ME':initials(r.name),s.x,s.cy-s.r,2*s.r,`800 ${Math.round(s.r*0.8)}px ${F}`,C.muted,'center');}
+    ctx.restore();
+    ctx.font=`${isMe?800:700} 40px ${F}`;
+    T(fit(r.name,330),s.x,s.ny,50,`${isMe?800:700} 40px ${F}`,C.text,'center');
+    T(formatTime(r.time),s.x,s.ny+50,42,`500 34px ${F}`,C.muted,'center');
+    const bt=s.top+22,bh=bot-bt,gy=bt+(bh-118)/2,L=s.x-135;
+    ctx.beginPath();ctx.moveTo(L,bot);ctx.lineTo(L,bt+30);ctx.arcTo(L,bt,L+30,bt,30);ctx.lineTo(L+240,bt);ctx.arcTo(L+270,bt,L+270,bt+30,30);ctx.lineTo(L+270,bot);
+    ctx.fillStyle=s.bg;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=s.bd;ctx.stroke();
+    crown(s.x-30,gy,60,cc[k]);
+    T('P'+k,s.x,gy+50,68,`800 56px ${F}`,C.text,'center',-1);
+  });
+  ctx.fillStyle=C.border;ctx.fillRect(P,bot,W-P*2,3);
+  // course stats, lined up under the podium boxes
+  [[d.lenText,'Stage length'],[d.descText,'Descent'],[formatTime(d.total),'Course time']].forEach((v,i)=>{
+    const x=P+i*325,y=1466;
+    rrect(ctx,x+1.5,y+1.5,267,101,24);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();
+    T(v[0],x+135,y+14,50,`800 40px ${F}`,C.text,'center');
+    T(v[1],x+135,y+64,32,`600 26px ${F}`,C.muted,'center');
+  });
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareRaceImage(d){
+  let ft=0,got=false;
+  try{const ds=await Promise.all(d.cs.map(s=>stageDescentFt(s).catch(()=>null)));ds.forEach(v=>{if(v!=null){ft+=v;got=true;}});}catch(e){}
+  const cv=await drawRaceImage({...d,lenText:formatDist(d.len),descText:got?`${fatCommas(ft)} ft`:'–'});
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-race-day.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My Rivl race day'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-race-day.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
 function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
   const [tab,setTab]=useState("overall");
   const [res,setRes]=useState(null);
@@ -9481,7 +9849,7 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
           try{
             const win=res.stages.find(x=>x.winner&&x.winner.me);
             const stats=[[formatDist(dist),"Distance"],[climb!=null?`${climb} m`:"—","Climbing"],[out!=null?durTxt(out):"—","Out on the hill"],[tops.length?`${Math.round(Math.max(...tops))} mph`:"—","Top speed"]];
-            await shareCourseImage({course:course.name,date:new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),count:courseStages.length,pos:me+1,n,total:myTotal,gap:pill,win:win?win.stage.name:null,stats,stages:res.stages.map(x=>({name:x.stage.name,diff:x.stage.difficulty,pos:x.pos,time:x.mine}))});
+            await shareRaceImage({top:res.overall.slice(0,3),meId:user.id,len:stageLen,cs:courseStages,course:course.name,date:new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),count:courseStages.length,pos:me+1,n,total:myTotal,gap:pill,win:win?win.stage.name:null,stats,stages:res.stages.map(x=>({name:x.stage.name,diff:x.stage.difficulty,pos:x.pos,time:x.mine}))});
           }catch(e){console.log('share failed',e);}
           setSharing(false);
         }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700,opacity:res?1:0.5}}>
@@ -11717,9 +12085,14 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"events-1",
-  title:"Private courses and multi-day events",
-  sub:"Plan rides with your mates: join codes, calendar invites and multi-day events.",
+  id:"share-1",
+  title:"Share your rides",
+  sub:"Turn your times into a card for your story, with Rivl on it.",
+  fresh:[
+    {k:"share",t:"Share cards",s:"New PBs, head to head, race day, your progress and more, as an image ready for Instagram"},
+    {k:"trend",t:"Improvement",s:"See how much faster you are on a stage after 5 runs"},
+    {k:"ring",t:"Consistency",s:"A score for how steady your runs are, stage by stage"}
+  ],
   items:[
     {k:"cal",t:"Private courses",s:"Make a course just for your mates and share a join code. Planned courses show with days to go"},
     {k:"flag",t:"Multi-day events",s:"Several days, different stages each day, with day results and an overall total"},
@@ -11737,6 +12110,9 @@ const WHATS_NEW={
 function WnIcon({k}){
   const p={width:22,height:22,viewBox:"0 0 24 24",fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
   if(k==="crown")return <TrophyCrown size={22} color={C.blue}/>;
+  if(k==="share")return <svg {...p}><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>;
+  if(k==="trend")return <svg {...p}><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>;
+  if(k==="ring")return <svg {...p}><circle cx="12" cy="12" r="9" opacity=".3"/><path d="M12 3a9 9 0 11-8.5 6" strokeWidth="2.4"/></svg>;
   if(k==="map")return <Icon.Map size={22} color={C.blue}/>;
   if(k==="flag")return <svg {...p}><path d="M4 22V4"/><path d="M4 4h13l-2.5 4.5L17 13H4"/></svg>;
   if(k==="cloud")return <svg {...p}><path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z"/></svg>;
@@ -11809,7 +12185,7 @@ function useAppUpdates(user){
             <div style={{fontSize:26,fontWeight:800,color:C.text,marginTop:12,letterSpacing:-0.3}}>{WHATS_NEW.title}</div>
             <div style={{fontSize:14,color:C.muted,marginTop:5,lineHeight:1.4}}>{WHATS_NEW.sub}</div>
             <div style={{margin:"14px 0 18px",borderTop:`1px solid ${C.border}`,paddingTop:6}}>
-              {WHATS_NEW.items.map(it=>(
+              {WHATS_NEW.fresh.map(it=>(
                 <div key={it.k} style={{display:"flex",alignItems:"center",gap:14,padding:"11px 0"}}>
                   <div style={{width:42,height:42,borderRadius:12,background:"#EFF4FF",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><WnIcon k={it.k}/></div>
                   <div><div style={{fontSize:15,fontWeight:700,color:C.text}}>{it.t}</div><div style={{fontSize:13,color:C.muted,marginTop:2,lineHeight:1.3}}>{it.s}</div></div>
@@ -12537,7 +12913,7 @@ if(showBikeSetup)return(
             ))}
           </div>
                     {selectedStage&&sheet!=='sections'&&(
-            <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.3)",zIndex:39}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)}onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}}
+            <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.3)",zIndex:39}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} saved={!!toRide[String(selectedStage.id)]} onToggleToRide={toggleToRide} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}}
 onDelete={deleteStage} onOpenSections={()=>setSheet('sections')}
 user={user}
 onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
@@ -12635,7 +13011,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {trMsg&&tab==="stages"&&<div style={{position:"fixed",left:"50%",bottom:showToRide?30:86,transform:"translateX(-50%)",zIndex:9100,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"10px 14px",fontSize:13,fontWeight:600,color:C.text,whiteSpace:"nowrap"}}>{trMsg}</div>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
-      <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
+      <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} saved={!!toRide[String(selectedStage.id)]} onToggleToRide={toggleToRide} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
       )}    
 
 
