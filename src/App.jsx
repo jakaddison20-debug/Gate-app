@@ -5980,6 +5980,74 @@ function H2hStageCard({c,s,otherName,user,units,heightUnit}){
   );
 }
 
+// Head to head share card (story size, 1080 x 1920)
+function loadShareImg(url){
+  return new Promise(res=>{
+    if(!url)return res(null);
+    const im=new Image();im.crossOrigin='anonymous';
+    const t=setTimeout(()=>res(null),4000);
+    im.onload=()=>{clearTimeout(t);res(im);};
+    im.onerror=()=>{clearTimeout(t);res(null);};
+    im.src=url;
+  });
+}
+async function drawH2hImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const imgs=await Promise.all(d.cols.map(c=>loadShareImg(c.url)));
+  ctx.textBaseline='top';
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  ctx.fillStyle=C.blue;ctx.font=`700 36px ${F}`;sp(6);ctx.fillText('HEAD TO HEAD',P,384);sp(0);
+  let ts=108;ctx.font=`800 ${ts}px ${F}`;sp(-2);while(ts>60&&ctx.measureText(d.title).width>W-P*2){ts-=4;ctx.font=`800 ${ts}px ${F}`;}
+  ctx.fillStyle=C.text;ctx.fillText(d.title,P,452+(108-ts)*0.5);sp(0);
+  if(d.sub){ctx.fillStyle=C.muted;ctx.font=`500 42px ${F}`;ctx.fillText(d.sub,P,586);}
+  if(d.gapText){ctx.fillStyle=d.gapTone==='ahead'?C.green:C.red;ctx.font=`800 68px ${F}`;sp(-1.5);ctx.fillText(d.gapText,P,664);sp(0);}
+  const py=800,bot=1560,mid=t=>t+(bot-t)/2;
+  const crown=(x,y,w,col)=>{ctx.save();ctx.translate(x,y);ctx.scale(w/24,w/24);ctx.fillStyle=col;ctx.strokeStyle=col;ctx.lineWidth=1;ctx.lineJoin='round';const p=new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z');ctx.fill(p);ctx.stroke(p);rrect(ctx,3,17,17,2.6,1);ctx.fill();ctx.restore();};
+  d.cols.forEach((c,i)=>{
+    const first=c.pos===1,x=i===0?300:780;
+    const r=first?104:84,cy=py+(first?130:232);
+    const ring=first?'#C9A227':'#AEB2B8';
+    ctx.beginPath();ctx.arc(x,cy,r+5,0,Math.PI*2);ctx.lineWidth=10;ctx.strokeStyle=ring;ctx.stroke();
+    ctx.save();ctx.beginPath();ctx.arc(x,cy,r,0,Math.PI*2);ctx.clip();
+    const im=imgs[i];
+    if(im&&im.naturalWidth){const s=Math.max(2*r/im.naturalWidth,2*r/im.naturalHeight),w=im.naturalWidth*s,h=im.naturalHeight*s;ctx.drawImage(im,x-w/2,cy-h/2,w,h);}
+    else{ctx.fillStyle='#E6E6E6';ctx.fillRect(x-r,cy-r,2*r,2*r);ctx.fillStyle=C.muted;ctx.font=`800 ${Math.round(r*0.8)}px ${F}`;ctx.textAlign='center';ctx.textBaseline='middle';sp(0);ctx.fillText(c.ini,x,cy+2);ctx.textAlign='left';ctx.textBaseline='top';}
+    ctx.restore();
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    const ny=py+(first?260:346)+(first?29:28);
+    ctx.fillStyle=C.text;ctx.font=`${first?800:700} ${first?48:46}px ${F}`;ctx.fillText(fit(c.name,440),x,ny);
+    ctx.fillStyle=C.muted;ctx.font=`500 36px ${F}`;ctx.fillText(`${c.wins} stage${c.wins===1?'':'s'}`,x,ny+60);
+    const top=py+(first?388:474),bg=first?'#FDF9E8':'#F5F5F5',bd=first?'#EDE0A6':'#E6E6E6',cc=first?'#C9A227':'#AEB2B8';
+    ctx.beginPath();ctx.moveTo(x-190,bot);ctx.lineTo(x-190,top+30);ctx.arcTo(x-190,top,x-160,top,30);ctx.lineTo(x+160,top);ctx.arcTo(x+190,top,x+190,top+30,30);ctx.lineTo(x+190,bot);
+    ctx.fillStyle=bg;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=bd;ctx.stroke();
+    const m=mid(top);crown(x-38,m-82,76,cc);
+    ctx.fillStyle=C.text;ctx.font=`800 64px ${F}`;sp(-1);ctx.fillText('P'+c.pos,x,m+16);sp(0);
+    ctx.textAlign='left';ctx.textBaseline='top';
+  });
+  ctx.fillStyle=C.border;ctx.fillRect(P,bot,W-P*2,3);
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareH2hImage(d){
+  const cv=await drawH2hImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-head-to-head.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My head to head on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-head-to-head.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+
 function H2hPodium({sum,otherName,meName,meAvatar,otherAvatar,bare}){
   const draw=sum.winner==="draw";
   const meFirst=sum.winner!=="them";
@@ -6004,6 +6072,7 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
   const [confirming,setConfirming]=useState(false);
   const [busy,setBusy]=useState(false);
   const [shared,setShared]=useState(false);
+  const [sharingImg,setSharingImg]=useState(false);
   const done=c.status==="finished";
   const name=c.other_name||"Rider";
   const load=useCallback(()=>{supabase.rpc("get_challenge_runs",{p_id:c.id}).then(({data,error})=>{if(!error&&Array.isArray(data))setRuns(data);else if(error)setRuns(r=>r||[]);});},[c.id]);
@@ -6034,6 +6103,21 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
     if(navigator.share){navigator.share({title:"Rivl head to head",text:t}).catch(()=>{});}
     else if(navigator.clipboard){navigator.clipboard.writeText(t).then(()=>alert("Copied"));}
   };
+  const shareCard=async()=>{
+    if(sharingImg)return;
+    setSharingImg(true);
+    try{
+      const draw=sum.winner==="draw",meFirst=sum.winner!=="them";
+      const me={name:"You",ini:"ME",wins:sum.meWins,pos:draw||meFirst?1:2,url:meAvatar||null};
+      const th={name:name,ini:initials(name),wins:sum.themWins,pos:draw||!meFirst?1:2,url:c.other_avatar||null};
+      await shareH2hImage({date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),
+        title:sum.winner==="me"?"You won":sum.winner==="them"?`${name} won`:"Draw",
+        sub:sum.both>0?`Stages won ${scoreText}`:"",
+        gapText:sum.both>0&&sum.gap!==0?`${(Math.abs(sum.gap)/1000).toFixed(2)}s ${sum.gap<0?"ahead":"behind"}`:"",gapTone:sum.gap<0?"ahead":"behind",
+        cols:me.pos<=th.pos?[me,th]:[th,me]});
+    }catch(e){console.log("share failed",e);}
+    setSharingImg(false);
+  };
   const leadPill=sum.both>0?<H2hPill d={sum.gap}/>:null;
   const soft={width:"100%",background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:600};
   const main={width:"100%",background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700};
@@ -6046,7 +6130,7 @@ function H2hDetail({c,user,meAvatar,onBack,onReload,onActivity,units,heightUnit}
           <div style={{fontSize:17,fontWeight:700,color:C.text}}>You vs {name}</div>
           <div style={{fontSize:12,color:C.muted}}>{done?"Finished":h2hLeft(c.ends_at)}</div>
         </div>
-        {!done&&<button className="tap" onClick={shareText} style={{background:"none",border:"none",padding:6}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg></button>}
+        {done&&<button className="tap" disabled={sharingImg} onClick={shareCard} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharingImg?"Making…":"Share"}</button>}{!done&&<button className="tap" onClick={shareText} style={{background:"none",border:"none",padding:6}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.6" x2="15.4" y2="6.4"/><line x1="8.6" y1="13.4" x2="15.4" y2="17.6"/></svg></button>}
       </div>
 
       <div style={{flex:1,overflowY:"auto"}}>
