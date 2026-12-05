@@ -12085,9 +12085,14 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"events-1",
-  title:"Private courses and multi-day events",
-  sub:"Plan rides with your mates: join codes, calendar invites and multi-day events.",
+  id:"share-1",
+  title:"Share your rides",
+  sub:"Turn your times into a card for your story, with Rivl on it.",
+  fresh:[
+    {k:"share",t:"Share cards",s:"New PBs, head to head, race day, your progress and more, as an image ready for Instagram"},
+    {k:"trend",t:"Improvement",s:"See how much faster you are on a stage after 5 runs"},
+    {k:"ring",t:"Consistency",s:"A score for how steady your runs are, stage by stage"}
+  ],
   items:[
     {k:"cal",t:"Private courses",s:"Make a course just for your mates and share a join code. Planned courses show with days to go"},
     {k:"flag",t:"Multi-day events",s:"Several days, different stages each day, with day results and an overall total"},
@@ -12105,6 +12110,9 @@ const WHATS_NEW={
 function WnIcon({k}){
   const p={width:22,height:22,viewBox:"0 0 24 24",fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
   if(k==="crown")return <TrophyCrown size={22} color={C.blue}/>;
+  if(k==="share")return <svg {...p}><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>;
+  if(k==="trend")return <svg {...p}><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>;
+  if(k==="ring")return <svg {...p}><circle cx="12" cy="12" r="9" opacity=".3"/><path d="M12 3a9 9 0 11-8.5 6" strokeWidth="2.4"/></svg>;
   if(k==="map")return <Icon.Map size={22} color={C.blue}/>;
   if(k==="flag")return <svg {...p}><path d="M4 22V4"/><path d="M4 4h13l-2.5 4.5L17 13H4"/></svg>;
   if(k==="cloud")return <svg {...p}><path d="M7.2 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.3 3.4 3.4 0 0 0 .1 6.7z"/></svg>;
@@ -12177,7 +12185,7 @@ function useAppUpdates(user){
             <div style={{fontSize:26,fontWeight:800,color:C.text,marginTop:12,letterSpacing:-0.3}}>{WHATS_NEW.title}</div>
             <div style={{fontSize:14,color:C.muted,marginTop:5,lineHeight:1.4}}>{WHATS_NEW.sub}</div>
             <div style={{margin:"14px 0 18px",borderTop:`1px solid ${C.border}`,paddingTop:6}}>
-              {WHATS_NEW.items.map(it=>(
+              {WHATS_NEW.fresh.map(it=>(
                 <div key={it.k} style={{display:"flex",alignItems:"center",gap:14,padding:"11px 0"}}>
                   <div style={{width:42,height:42,borderRadius:12,background:"#EFF4FF",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><WnIcon k={it.k}/></div>
                   <div><div style={{fontSize:15,fontWeight:700,color:C.text}}>{it.t}</div><div style={{fontSize:13,color:C.muted,marginTop:2,lineHeight:1.3}}>{it.s}</div></div>
