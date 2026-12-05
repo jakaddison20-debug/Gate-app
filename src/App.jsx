@@ -1663,6 +1663,93 @@ function consistencyFromRunsC(runs,kinds){
   const score=improving?100:Math.round(consistencyPctScore(pct));
   return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,pct,mean,best:Math.min(...kept),worst:Math.max(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:kd(r),at:r.created_at})),runsUsed:m,totalRuns:runs.length,dropped:last.length-m,basis,avgGapMs:avgDevMs,avg:mean};
 }
+// Consistency share cards (story size, 1080 x 1920): all stages, and one stage
+async function drawConsImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const box=(x,y,w,h,r,fill,bd,bw,dash)=>{rrect(ctx,x,y,w,h,r);if(fill){ctx.fillStyle=fill;ctx.fill();}if(bd){ctx.lineWidth=bw||3;ctx.strokeStyle=bd;if(dash)ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);}};
+  const ring=(cx,cy,r,sw,score)=>{ctx.lineWidth=sw;ctx.lineCap='round';ctx.strokeStyle='#E6E6E6';ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();ctx.strokeStyle=C.blue;ctx.beginPath();ctx.arc(cx,cy,r,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.max(0.01,score/100));ctx.stroke();ctx.lineCap='butt';};
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  T('Rivl',P+90,244,70,`800 58px ${F}`,C.text,'left',5);
+  T(d.date,W-P,254,46,`600 38px ${F}`,C.muted,'right');
+  T('CONSISTENCY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  const dcol=c=>(DIFFICULTIES.find(x=>x.val===c)||DIFFICULTIES[0]);
+  if(d.kind==='all'){
+    T(d.label,P,440,130,`800 108px ${F}`,C.text,'left',-2);
+    T(d.sub,P,586,52,`500 42px ${F}`,C.muted);
+    ring(540,890,185,30,d.score);
+    T(String(d.score),540,789,168,`800 140px ${F}`,C.text,'center',-3);
+    T('OUT OF 100',540,960,34,`700 28px ${F}`,C.muted,'center',4);
+    T('MOST CONSISTENT',P,1130,36,`700 30px ${F}`,C.muted,'left',4);
+    d.rows.forEach((r,i)=>{
+      const y=1190+i*98,dc=dcol(r.diff).color;
+      box(P,y,920,84,24,C.surface,C.border,3);
+      drawDiffDiamond(ctx,112,y+42,40,dc);
+      ctx.font=`800 40px ${F}`;const sw=ctx.measureText(String(r.score)).width;
+      ctx.font=`600 30px ${F}`;const lw=ctx.measureText(r.label).width;
+      const nx=DOUBLE_COLORS.includes(dc)?186:170;
+      ctx.font=`700 40px ${F}`;
+      T(fit(r.name,W-112-sw-24-lw-24-nx),nx,y+17,50,`700 40px ${F}`,C.text);
+      T(String(r.score),W-112,y+15,50,`800 40px ${F}`,C.text,'right');
+      T(r.label,W-200,y+22,40,`600 30px ${F}`,C.muted,'right');
+    });
+  }else{
+    const dsz=100,dc=dcol(d.diff);
+    let fs=108;ctx.font=`800 ${fs}px ${F}`;sp(-2);const maxW=W-P*2-dsz-40;
+    while(fs>64&&ctx.measureText(d.name).width>maxW){fs-=4;ctx.font=`800 ${fs}px ${F}`;}
+    const nm=fit(d.name,maxW);const nw=ctx.measureText(nm).width;sp(0);
+    T(nm,P,440,130,`800 ${fs}px ${F}`,C.text,'left',-2);
+    drawDiffDiamond(ctx,P+nw+26,506,dsz,dc.color);
+    T(`${formatDist(d.len)} · ${dc.label} · last ${d.runs.length} runs`,P,586,52,`500 42px ${F}`,C.muted);
+    ring(210,820,119,22,d.score);
+    T(String(d.score),210,758,120,`800 100px ${F}`,C.text,'center',-3);
+    ctx.font=`800 84px ${F}`;sp(-2);let lf=84;while(lf>48&&ctx.measureText(d.label).width>W-P-380){lf-=4;ctx.font=`800 ${lf}px ${F}`;}sp(0);
+    T(d.label,380,706,100,`800 ${lf}px ${F}`,C.text,'left',-2);
+    T(d.gap,380,812,52,`500 42px ${F}`,C.muted);
+    T('Average '+d.avg,380,870,52,`500 42px ${F}`,C.muted);
+    box(P,1010,920,560,44,C.surface,C.border,3);
+    d.runs.forEach((r,i)=>{
+      const y=1040+i*104;
+      if(i){ctx.fillStyle=C.border;ctx.fillRect(120,y-6,840,3);}
+      T(r.date,120,y+20,50,`600 40px ${F}`,C.text);
+      if(r.cond){
+        ctx.font=`700 28px ${F}`;const pw=Math.ceil(ctx.measureText(r.cond.l).width)+46;
+        box(290+1.5,y+22+1.5,pw-3,45,22.5,r.cond.bg,r.cond.bd,3);
+        T(r.cond.l,290+pw/2,y+22,48,`700 28px ${F}`,r.cond.c,'center');
+      }
+      T(r.time,470,y+16,56,`800 46px ${F}`,C.text,'left',-1);
+      ctx.font=`700 30px ${F}`;const dw=Math.ceil(ctx.measureText(r.d).width)+50;
+      if(r.out){
+        ctx.font=`600 30px ${F}`;const ow=Math.ceil(ctx.measureText('Left out').width)+50;
+        box(960-ow+1.5,y+20+1.5,ow-3,49,24.5,'#fff','#D6D6D6',3,[8,6]);
+        T('Left out',960-ow/2,y+20,52,`600 30px ${F}`,'#9A9A9A','center');
+      }else{
+        box(960-dw+1.5,y+20+1.5,dw-3,49,24.5,r.best?'#EFF6FF':'#fff',r.best?'#BFDBFE':C.border,3);
+        T(r.d,960-dw/2,y+20,52,`700 30px ${F}`,r.best?C.blue:C.text,'center');
+      }
+    });
+  }
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareConsImage(d){
+  const cv=await drawConsImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-consistency.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My consistency on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-consistency.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+
 // The run list inside the Consistency card: newest first, with the weather condition of each run
 function ConsistencyRunList({res,foot}){
   const n=res.runs.length,b=res.basis;
@@ -1774,10 +1861,23 @@ function ConsistencyRing({score,size=54,stroke=5,fontSize=18,label,color:ringCol
     </div>
   );
 }
-function StageConsistencyCard({runs,cond,wet,onToggleWet}){
+function StageConsistencyCard({runs,cond,wet,onToggleWet,stage}){
   const [open,setOpen]=useState(false);
+  const [sharing,setSharing]=useState(false);
   if(!runs||runs.length===0)return null;
   const res=consistencyFromRunsC(runs,cond);
+  const shareStage=async()=>{
+    if(sharing||!stage||!res)return;
+    setSharing(true);
+    try{
+      const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+      await shareConsImage({kind:"stage",name:stage.name,diff:stage.difficulty||"blue",len:stageLengthM(stage),
+        date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:res.score,label:res.label,
+        gap:res.improving?"Each run faster":`${fmtSecs(res.avgDevMs)} from your average`,avg:formatTime(Math.round(res.mean)),
+        runs:[...res.runs].reverse().map(x=>{const isBest=!x.out&&x.t===res.best,dd=(x.t-res.mean)/1000;return{date:dayOf(x.at),cond:x.k?TRAIL_LOOK[x.k]:null,time:formatTime(x.t),out:!!x.out,best:isBest,d:x.out?"Left out":`${dd>=0?"+":"−"}${Math.abs(dd).toFixed(1)}s${isBest?" · best":""}`};})});
+    }catch(e){console.log("share failed",e);}
+    setSharing(false);
+  };
   if(!res||res.tooShort||res.notYet){const left=CONS_RUNS-((res&&res.have)||0);return(
     <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,padding:"14px 16px",border:`1px solid ${C.border}`,fontSize:13,color:C.muted}}>{res&&res.tooShort?"Consistency is only scored on stages over 30 seconds":`Ride this stage ${left} more time${left===1?"":"s"} to get your consistency score`}</div>
   );}
@@ -1793,7 +1893,8 @@ function StageConsistencyCard({runs,cond,wet,onToggleWet}){
       </button>
       {open&&(
         <div style={{padding:"0 16px 14px"}}>
-<ConsistencyRunList res={res} foot/>
+{stage&&<div style={{display:"flex",justifyContent:"flex-end",marginBottom:10}}><button className="tap" disabled={sharing} onClick={shareStage} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button></div>}
+          <ConsistencyRunList res={res} foot/>
           {onToggleWet&&(()=>{const days=[];[...runs].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).forEach(r=>{const k=wetKey(r.created_at);if(!days.includes(k))days.push(k);});return(<div style={{marginTop:12}}><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:6}}>Mark wet days</div><div style={{display:"flex",flexWrap:"wrap",gap:6}}>{days.slice(0,6).map(k=>{const on=wet&&wet.has(k);const[yy,mm,dd]=k.split("-").map(Number);return <button key={k} className="tap" onClick={()=>onToggleWet(k)} style={{padding:"6px 10px",borderRadius:10,border:`1px solid ${on?C.blue:C.border}`,background:on?"#EFF6FF":"#fff",fontSize:12,fontWeight:600,color:on?C.blue:C.muted}}>{new Date(yy,mm-1,dd).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}{on?" · Wet":""}</button>;})}</div></div>);})()}
         </div>
       )}
@@ -3381,7 +3482,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
-<StageConsistencyCard runs={myAttempts} cond={runCond.kinds}/>
+<StageConsistencyCard runs={myAttempts} cond={runCond.kinds} stage={stage}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
 <StageImprovementCard myAttempts={myAttempts} stage={stage}/>
@@ -7802,6 +7903,7 @@ function FatigueScreen({grouped,descents}){
 }
 
 function ConsistencyView({data}){
+  const [sharing,setSharing]=useState(false);
   const [sortBest,setSortBest]=useState(true);
   const [showAll,setShowAll]=useState(false);
   const [openId,setOpenId]=useState(null);
@@ -7811,6 +7913,16 @@ function ConsistencyView({data}){
   const shown=showAll?rows:rows.slice(0,5);
   const unscored=[...(data.unscored||[])].sort((a,b)=>b.have-a.have);
   const avgSec=rows.length?rows.reduce((a,r)=>a+r.avgDevMs,0)/rows.length/1000:0;
+  const shareAll=async()=>{
+    if(sharing||data.overall===null)return;
+    setSharing(true);
+    try{
+      await shareConsImage({kind:"all",date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:data.overall,label:consistencyLabel(data.overall),
+        sub:`About ${avgSec.toFixed(1)}s either side of your average`,
+        rows:[...rows].sort((a,b)=>b.score-a.score).slice(0,4).map(r=>({name:r.name,diff:r.difficulty,score:r.score,label:r.label}))});
+    }catch(e){console.log("share failed",e);}
+    setSharing(false);
+  };
   const chev=(deg,col)=><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={col} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,transform:`rotate(${deg}deg)`,transition:"transform 0.2s"}}><path d="M6 9l6 6 6-6"/></svg>;
   const box={margin:"0 16px",border:`1px solid ${C.border}`,borderRadius:16,overflow:"hidden"};
   const head=(t,right,pt)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:`${pt||24}px 16px 6px`}}><span style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>{t}</span>{right}</div>;
@@ -7824,6 +7936,7 @@ function ConsistencyView({data}){
           <div style={{display:"flex",justifyContent:"center"}}><ConsistencyRing score={data.overall} size={140} stroke={8} fontSize={44} label="OUT OF 100" color={C.blue}/></div>
           <div style={{fontSize:24,fontWeight:800,color:C.text,marginTop:14}}>{consistencyLabel(data.overall)}</div>
           <div style={{fontSize:14,color:C.muted,lineHeight:1.45,margin:"8px auto 0",maxWidth:290}}>Your runs usually land about {avgSec.toFixed(1)}s either side of your average time.</div>
+          <button className="tap" disabled={sharing} onClick={shareAll} style={{display:"inline-flex",alignItems:"center",gap:6,height:34,padding:"0 14px",marginTop:14,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>
         </div>
       )}
       {rows.length>0&&<>
