@@ -3903,6 +3903,39 @@ function ToRideSheet({stages,userPos,units,onClose,onToggle,onOpen}){
     </div>
   </>;
 }
+// ---------- To ride list for courses (lives in the Courses tab) ----------
+function ToRideCoursesSheet({courses,stages,userPos,units,onClose,onToggle,onOpen}){
+  const info=c=>{const cs=(c.stageIds||[]).map(id=>stages.find(s=>String(s.id)===String(id))).filter(Boolean);return{n:(c.stageIds||[]).length,len:cs.reduce((a,s)=>a+stageLengthM(s),0),d:cs.length&&userPos?haversine(userPos,cs[0].start):null};};
+  const away=m=>m==null?"":" · "+(units==="imperial"?(m/1609.344).toFixed(1)+" mi away":(m/1000).toFixed(1)+" km away");
+  const list=courses.map(c=>({c,...info(c)})).sort((a,b)=>(a.d==null?1e12:a.d)-(b.d==null?1e12:b.d));
+  const modeLabel=c=>c.days&&c.days.length>1?"Event":({practice:"Practice",race:"Race",mashup:"Mashup"})[c.mode||"race"];
+  return <>
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.32)",zIndex:9000}} onClick={onClose}/>
+    <div className="slide-up" style={{position:"fixed",left:0,right:0,bottom:0,top:"calc(env(safe-area-inset-top, 0px) + 54px)",background:"#fff",borderRadius:"24px 24px 0 0",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)",zIndex:9001,display:"flex",flexDirection:"column"}}>
+      <div style={{flexShrink:0,display:"flex",alignItems:"center",justifyContent:"space-between",padding:"20px 17px 4px"}}>
+        <div><div style={{fontSize:22,fontWeight:800,letterSpacing:-0.3,color:C.text}}>To ride</div><div style={{fontSize:13.5,color:"#8A8A88",marginTop:3}}>{list.length?`${list.length} course${list.length===1?"":"s"} · nearest first`:"Courses you want to race"}</div></div>
+        <button className="tap" onClick={onClose} aria-label="Close" style={{width:34,height:34,borderRadius:17,background:C.surface,border:"none",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#555" strokeWidth="1.9" strokeLinecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      </div>
+      <div style={{flex:1,overflowY:"auto",padding:"10px 0 24px"}}>
+        {list.length===0?<div style={{padding:"56px 36px",textAlign:"center",color:C.muted,fontSize:14,lineHeight:1.5}}><div style={{width:58,height:58,borderRadius:18,background:C.surface,display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 14px"}}><BookmarkIcon size={28}/></div><div style={{fontSize:17,fontWeight:700,color:C.text,marginBottom:5}}>Nothing saved yet</div>Tap the bookmark on any course you haven't raced and it lands here.</div>
+        :list.map(({c,n,len,d})=>(
+          <div key={c.id} className="tap segrow" role="button" onClick={()=>onOpen(c)} style={{position:"relative",display:"flex",alignItems:"center",gap:14,padding:"14px 16px",background:"white"}}>
+            <div style={{position:"absolute",left:76,right:16,bottom:0,height:1,background:"#EDEDEA"}}/>
+            <div style={{position:"relative",width:46,height:46,flexShrink:0}}>
+              <div style={{width:46,height:46,borderRadius:14,background:"#fff",border:"1px solid #E4E4E1",boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon.Flag size={22} color={C.blue}/></div>
+              <div style={{position:"absolute",right:-6,bottom:-6,minWidth:20,height:20,borderRadius:10,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",border:"2px solid #fff",boxSizing:"border-box",padding:"0 4px"}}>{n}</div>
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:15.5,fontWeight:650,letterSpacing:-0.15,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.name}</div>
+              <div style={{display:"flex",alignItems:"center",gap:5,marginTop:3,fontSize:12.5,color:"#7A7A78",whiteSpace:"nowrap"}}><span style={{color:C.blue,fontWeight:600}}>{modeLabel(c)}</span><span>·</span><span style={{overflow:"hidden",textOverflow:"ellipsis"}}>{n} stage{n===1?"":"s"} · {formatDist(len)}{away(d)}</span></div>
+            </div>
+            <button className="tap" aria-label="Remove from To ride" onClick={e=>{e.stopPropagation();onToggle(c);}} style={{width:40,height:40,flexShrink:0,marginRight:-8,background:"none",border:"none",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><BookmarkIcon on size={22}/></button>
+            <Icon.ChevronRight size={16} color={C.mutedL}/>
+          </div>))}
+      </div>
+    </div>
+  </>;
+}
 function PositionBadge({pos,size=32}){const crownColor=pos===1?"#C9A227":pos===2?"#AEB2B8":pos===3?"#AD8158":null;return(<div style={{display:"flex",flexDirection:"column",alignItems:"center"}}>{crownColor&&<svg width={size*0.5} height={size*0.4} viewBox="0 0 24 20" style={{marginBottom:-size*0.06}}><path d="M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z" fill={crownColor} stroke={crownColor} strokeLinejoin="round" strokeWidth="1"/><rect x="3" y="17" width="17" height="2.6" rx="1" fill={crownColor}/></svg>}<span style={{fontSize:size*0.44,fontWeight:800,color:C.text,letterSpacing:-0.5}}>P{pos}</span></div>);}
 const DIFFICULTIES=[{val:"blue",label:"Blue",color:C.blue},{val:"blue2",label:"Double blue",color:"#2563EC"},{val:"red",label:"Red",color:C.red},{val:"red2",label:"Double red",color:"#DC2627"},{val:"black",label:"Black",color:"#1A1A1A"},{val:"black2",label:"Double black",color:"#1A1A1B"}];
 // the three double levels use a colour one step off the single one, so the diamond knows to draw two
@@ -10946,7 +10979,7 @@ function CourseCreatedSheet({course,onClose}){
     </>
   );
 }
-function CourseCard({course,stages,stats,onOpen,onStart}){
+function CourseCard({course,stages,stats,onOpen,onStart,saved,onToggleToRide}){
   const cs=course.stageIds.map(id=>stages.find(s=>s.id===id)).filter(Boolean);
   const csKey=cs.map(s=>s.id).join(',');
   const map=useMemo(()=>recapMapPaths(cs.map((s,i)=>({n:i+1,line:s.line_coords&&s.line_coords.length>1?s.line_coords:[s.start,s.finish]}))),[course.id,csKey]);
@@ -10964,6 +10997,7 @@ function CourseCard({course,stages,stats,onOpen,onStart}){
       {cs.length>0&&<div style={{position:"relative",aspectRatio:"12 / 5",background:C.mapPark,borderBottom:`1px solid ${C.border}`}}>
         {url&&<img src={url} alt="" style={{width:"100%",height:"100%",display:"block",objectFit:"cover"}} onError={e=>{e.currentTarget.style.display="none";}}/>}
         <RecapMapOverlay recap={recap} w={480} h={200} pinColor={null}/>
+        {onToggleToRide&&!(stats&&stats.mine!=null)&&<button className="tap" aria-label={saved?"Remove from To ride":"Add to To ride"} onClick={e=>{e.stopPropagation();onToggleToRide(course);}} style={{position:"absolute",right:10,top:10,width:34,height:34,borderRadius:17,background:"rgba(255,255,255,0.94)",border:"1px solid #E4E4E1",boxShadow:"0 1px 4px rgba(0,0,0,0.12)",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><BookmarkIcon on={!!saved} size={18}/></button>}
       </div>}
       <div style={{padding:"13px 14px 14px"}}>
         <div style={{display:"flex",alignItems:"center",gap:8}}>
@@ -11258,7 +11292,7 @@ function EventDayComplete({course,courseStages,splits,user,onDone}){
   );
 }
 
-function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete}){
+function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDelete,saved,onToggleToRide}){
   const [tab,setTab]=useState("stages");
   const [d,setD]=useState(null);
   const [run,setRun]=useState(null);
@@ -11319,6 +11353,7 @@ function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDel
           <div style={{fontSize:17,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{course.name}</div>
           <div style={{fontSize:12,color:C.muted}}>{modeInfo.label} · {cs.length} stages · {formatDist(dist)}</div>
         </div>
+        {onToggleToRide&&d&&myBest==null&&<button className="tap" aria-label={saved?"Remove from To ride":"Add to To ride"} onClick={()=>onToggleToRide(course)} style={{width:32,height:32,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",background:saved?"#EFF4FF":C.surface,border:`1px solid ${saved?"#BFDBFE":C.border}`,borderRadius:8,padding:0}}><BookmarkIcon on={!!saved} size={18}/></button>}
         {isMine&&<button className="tap" onClick={()=>onEdit(course)} style={{background:"#F2F2F0",border:"none",borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:600,color:C.text,display:"inline-flex",alignItems:"center",gap:5,flexShrink:0}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.text} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Edit</button>}
       </div>
       <div style={{flex:1,overflowY:"auto"}}>
@@ -12523,6 +12558,23 @@ const toggleToRide=async s=>{
   if(r&&r.error){setToRide(o=>{const n={...o};if(had)n[id]=true;else delete n[id];return n;});trFlash("Couldn't save, try again");}
 };
 const toRideStages=stages.filter(s=>toRide[String(s.id)]&&!s.time);
+const [toRideC,setToRideC]=useState({});
+const [showToRideC,setShowToRideC]=useState(false);
+useEffect(()=>{
+  if(!user)return;
+  let off=false;
+  supabase.from('to_ride_courses').select('course_id').eq('user_id',user.id).then(({data,error})=>{if(off||error||!data)return;const o={};data.forEach(r=>{o[String(r.course_id)]=true;});setToRideC(o);});
+  return()=>{off=true;};
+},[user&&user.id]);
+const toggleToRideC=async c=>{
+  if(!user||!c)return;
+  const id=String(c.id),had=!!toRideC[id];
+  setToRideC(o=>{const n={...o};if(had)delete n[id];else n[id]=true;return n;});
+  trFlash(had?"Removed from To ride":"Added to To ride");
+  const r=had?await supabase.from('to_ride_courses').delete().eq('user_id',user.id).eq('course_id',id):await supabase.from('to_ride_courses').upsert({user_id:user.id,course_id:id},{onConflict:'user_id,course_id'});
+  if(r&&r.error){setToRideC(o=>{const n={...o};if(had)n[id]=true;else delete n[id];return n;});trFlash("Couldn't save, try again");}
+};
+const toRideCourses=courses.filter(c=>toRideC[String(c.id)]&&!(courseStats[c.id]&&courseStats[c.id].mine!=null));
 const [stageRides,setStageRides]=useState({});
 useEffect(()=>{
   if(!user||!stageIdsKey)return;
@@ -12980,7 +13032,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
             <div style={{padding:"16px"}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
                 <div style={{fontSize:22,fontWeight:800,color:C.text}}>Courses</div>
-                  <button className="tap newPill" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"9px 14px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={17} color={C.blue}/>New</button>
+                  <div style={{display:"flex",alignItems:"center",gap:12}}><button className="tap" onClick={()=>setShowToRideC(true)} aria-label="To ride" style={{position:"relative",flexShrink:0,width:38,height:38,borderRadius:19,background:"#fff",border:"1px solid #E4E4E1",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><BookmarkIcon on={toRideCourses.length>0} size={20}/>{toRideCourses.length>0&&<span style={{position:"absolute",right:-5,top:-6,minWidth:18,height:18,boxSizing:"content-box",borderRadius:9,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px",border:"2px solid #fff"}}>{toRideCourses.length}</span>}</button><button className="tap newPill" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"9px 14px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={17} color={C.blue}/>New</button></div>
               </div>
               {courseVis==="private"&&<CoursesPrivateTop courses={privCourses} userId={user.id} onJoin={()=>setShowJoin(true)} onOpen={c=>setCoursePageId(c.id)}/>}{(courseVis==="private"?privCourses:pubCourses).length===0?(
                 <div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}>
@@ -12989,7 +13041,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
                   <div style={{fontSize:13,color:C.muted,marginBottom:20,lineHeight:1.5}}>Choose Race or Mashup mode when building</div>
                   <button className="tap" onClick={()=>{setEditingCourse(null);setShowCourseBuilder(true);}} style={{background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:"12px 24px",color:C.blue,fontSize:14,fontWeight:600}}>Build Your First Course</button>
                 </div>
-                ):(courseVis==="private"?privCourses:pubCourses).map(course=><CourseCard key={course.id} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
+                ):(courseVis==="private"?privCourses:pubCourses).map(course=><CourseCard key={course.id} saved={!!toRideC[String(course.id)]} onToggleToRide={toggleToRideC} stats={courseStats[course.id]} onOpen={c=>setCoursePageId(c.id)} course={course} stages={stages} userId={user.id} onStart={c=>setActiveRace(c)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));}}/>)}
             </div>
           )}
         </div>
@@ -13004,11 +13056,12 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       )}
 
 
-      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;const PageC=pc.days&&pc.days.length>1?EventPage:CoursePage;return <PageC course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
+      {coursePageId&&tab==="stages"&&(()=>{const pc=courses.find(c=>String(c.id)===String(coursePageId));if(!pc)return null;const PageC=pc.days&&pc.days.length>1?EventPage:CoursePage;return <PageC saved={!!toRideC[String(pc.id)]} onToggleToRide={toggleToRideC} course={pc} stages={stages} user={user} onClose={()=>setCoursePageId(null)} onStart={c=>setActiveRace(c)} onOpenStage={s=>setSelectedStage(s)} onEdit={c=>{setEditingCourse(c);setShowCourseBuilder(true);}} onDelete={async id=>{if(!window.confirm("Delete this course?"))return;await supabase.from('courses').delete().eq('id',id).eq('created_by',user.id);setCourses(prev=>prev.filter(c=>c.id!==id));setCoursePageId(null);}}/>;})()}
       {showJoin&&tab==="stages"&&<JoinCourseSheet onClose={()=>setShowJoin(false)} onJoined={r=>{setCourses(prev=>prev.some(x=>String(x.id)===String(r.id))?prev:[...prev,{id:r.id,name:r.name,privacy:r.privacy,mode:r.mode,created_by:r.created_by,stageIds:r.stage_ids,feedStops:r.feed_stops||[],joinCode:r.join_code||null,eventDate:r.event_date||null,days:Array.isArray(r.days)?r.days.map(d=>({date:d.date,stageIds:d.stage_ids||[]})):null,times:{},bestPerStage:{}}]);setShowJoin(false);setCourseVis("private");setCoursesFilter("courses");setCoursePageId(r.id);}}/>}
       {createdCourse&&<CourseCreatedSheet course={createdCourse} onClose={()=>setCreatedCourse(null)}/>}
       {showToRide&&tab==="stages"&&<ToRideSheet stages={toRideStages} userPos={userPos} units={settings.units} onClose={()=>setShowToRide(false)} onToggle={toggleToRide} onOpen={s=>{setShowToRide(false);setSelectedStage(s);setMapCenter({lat:s.start.lat,lng:s.start.lng});setZoom(15);setTab("map");}}/>}
-      {trMsg&&tab==="stages"&&<div style={{position:"fixed",left:"50%",bottom:showToRide?30:86,transform:"translateX(-50%)",zIndex:9100,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"10px 14px",fontSize:13,fontWeight:600,color:C.text,whiteSpace:"nowrap"}}>{trMsg}</div>}
+      {showToRideC&&tab==="stages"&&<ToRideCoursesSheet courses={toRideCourses} stages={stages} userPos={userPos} units={settings.units} onClose={()=>setShowToRideC(false)} onToggle={toggleToRideC} onOpen={c=>{setShowToRideC(false);setCoursePageId(c.id);}}/>}
+      {trMsg&&tab==="stages"&&<div style={{position:"fixed",left:"50%",bottom:showToRide||showToRideC?30:86,transform:"translateX(-50%)",zIndex:9100,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",padding:"10px 14px",fontSize:13,fontWeight:600,color:C.text,whiteSpace:"nowrap"}}>{trMsg}</div>}
       {/* Stage detail (from stages tab) */}
       {selectedStage&&tab!=="map"&&sheet!=='sections'&&(
       <><div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.3)",zIndex:45}} onClick={()=>setSelectedStage(null)}/><div className="slide-up" style={{position:"fixed",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:46,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><StageDetailSheet stage={selectedStage} units={settings.units} heightUnit={settings.heightUnit} onClose={()=>setSelectedStage(null)} saved={!!toRide[String(selectedStage.id)]} onToggleToRide={toggleToRide} onRace={g=>{setActiveRace({id:Date.now(),name:selectedStage.name,stageIds:[selectedStage.id],mode:'race',times:{},bestPerStage:{},ghost:g&&g.kind?g:null});setSelectedStage(null);}} onDelete={deleteStage} onOpenSections={()=>setSheet('sections')} user={user} onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
