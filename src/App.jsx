@@ -2454,9 +2454,97 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   );
 }
 
+// Progress share card (story size, 1080 x 1920): your run line, or the Top 5 best-time chart
+async function drawProgressImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const TB=(t,x,y,font,col,al)=>{ctx.textBaseline='alphabetic';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;ctx.fillText(t,x,y);ctx.textAlign='left';};
+  const dm=iso=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+  const dc=(DIFFICULTIES.find(x=>x.val===d.diff)||DIFFICULTIES[0]);
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.textBaseline='top';ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  T('PROGRESS',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  const dsz=100;
+  let fs=108;ctx.font=`800 ${fs}px ${F}`;sp(-2);const maxW=W-P*2-dsz-40;
+  while(fs>64&&ctx.measureText(d.name).width>maxW){fs-=4;ctx.font=`800 ${fs}px ${F}`;}
+  const nm=fit(d.name,maxW);const nw=ctx.measureText(nm).width;sp(0);
+  T(nm,P,440,130,`800 ${fs}px ${F}`,C.text,'left',-2);
+  drawDiffDiamond(ctx,P+nw+26,506,dsz,dc.color);
+  const panel=(x,y,w,h)=>{rrect(ctx,x+1.5,y+1.5,w-3,h-3,44);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();};
+  if(d.kind==='you'){
+    const t=d.runs.map(r=>r.t),n=t.length,first=t[0],last=t[n-1],best=Math.min(...t),delta=first-last,good=delta>0;
+    T(`${formatDist(d.len)} · ${dc.label} · ${n} runs`,P,586,52,`500 42px ${F}`,C.muted);
+    if(delta===0)T('Level with your first run',P,650,84,`800 68px ${F}`,C.text,'left',-1.5);
+    else{T(`${(Math.abs(delta)/1000).toFixed(2)}s ${good?'faster':'slower'}`,P,650,84,`800 68px ${F}`,good?C.green:C.red,'left',-1.5);T('than your first run',P,744,52,`500 42px ${F}`,C.muted);}
+    panel(80,826,920,594);
+    const ox=80,oy=826,mn=Math.min(...t),mx=Math.max(...t),rg=(mx-mn)||1,X0=80,X1=840,Y0=90,Y1=420;
+    const pts=t.map((v,i)=>[ox+X0+i/(n-1)*(X1-X0),oy+Y0+(v-mn)/rg*(Y1-Y0)]);
+    ctx.save();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.setLineDash([6,12]);
+    for(let i=0;i<4;i++){const y=oy+Y0+i/3*(Y1-Y0);ctx.beginPath();ctx.moveTo(ox+40,y);ctx.lineTo(ox+880,y);ctx.stroke();}
+    ctx.restore();
+    ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.lineWidth=8;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=C.blue;ctx.stroke();
+    pts.forEach((p,i)=>{ctx.beginPath();if(i===n-1){ctx.arc(p[0],p[1],17,0,Math.PI*2);ctx.fillStyle=C.blue;ctx.fill();}else{ctx.arc(p[0],p[1],11,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=5;ctx.strokeStyle=C.blue;ctx.stroke();}});
+    TB(formatTime(first),pts[0][0]+4,pts[0][1]+(good?58:-34),`700 34px ${F}`,C.muted);
+    TB(formatTime(last),pts[n-1][0]+10,pts[n-1][1]+(good?-34:58),`800 38px ${F}`,C.blue,'right');
+    TB(dm(d.runs[0].at),ox+40,oy+560,`600 30px ${F}`,C.muted);
+    TB(dm(d.runs[n-1].at),ox+880,oy+560,`600 30px ${F}`,C.muted,'right');
+    [[formatTime(first),'First run'],[formatTime(best),'Best'],[formatTime(last),'Latest']].forEach((v,i)=>{
+      const x=P+i*325,y=1466;
+      rrect(ctx,x+1.5,y+1.5,267,101,24);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();
+      T(v[0],x+135,y+14,50,`800 40px ${F}`,C.text,'center');
+      T(v[1],x+135,y+64,32,`600 26px ${F}`,C.muted,'center');
+    });
+  }else{
+    T(`${formatDist(d.len)} · ${dc.label} · top 5 best times`,P,586,52,`500 42px ${F}`,C.muted);
+    panel(80,690,920,850);
+    const ox=80,oy=760,L=330,R=730,TT=60,B=640;
+    const S=d.series,dates=S.flatMap(s=>s.pts.map(p=>new Date(p.at).getTime())),minD=Math.min(...dates),maxD=Math.max(...dates,Date.now());
+    const vals=S.flatMap(s=>s.pts.map(p=>p.t));let dmin=Math.min(...vals),dmax=Math.max(...vals);
+    if(dmax===dmin){dmin-=1000;dmax+=1000;}const pad=(dmax-dmin)*.04;dmin-=pad;dmax+=pad;
+    const xs=dt=>ox+(maxD===minD?(L+R)/2:L+(new Date(dt).getTime()-minD)/(maxD-minD)*(R-L)),ys=v=>oy+TT+(v-dmin)/(dmax-dmin)*(B-TT);
+    ctx.save();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.setLineDash([4,12]);
+    for(let i=0;i<6;i++){const tk=minD+(maxD-minD)*(i/5),x=xs(tk);ctx.beginPath();ctx.moveTo(x,oy+TT-20);ctx.lineTo(x,oy+B+10);ctx.stroke();TB(new Date(tk).toLocaleDateString('en-GB',{month:'short'}),x,oy+B+64,`600 28px ${F}`,'#9A9A9A',i===0?'left':'center');}
+    ctx.restore();
+    [...S].reverse().forEach(s=>{
+      ctx.beginPath();ctx.moveTo(xs(s.pts[0].at),ys(s.pts[0].t));
+      for(let i=1;i<s.pts.length;i++){ctx.lineTo(xs(s.pts[i].at),ys(s.pts[i-1].t));ctx.lineTo(xs(s.pts[i].at),ys(s.pts[i].t));}
+      ctx.lineTo(ox+R,ys(s.pts[s.pts.length-1].t));
+      ctx.lineWidth=s.me?10:6;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=s.color;ctx.stroke();
+    });
+    S.forEach(s=>{ctx.beginPath();ctx.arc(ox+R,ys(s.pts[s.pts.length-1].t),s.me?14:10,0,Math.PI*2);ctx.fillStyle=s.color;ctx.fill();});
+    const coll=items=>{const a=[...items].sort((x,y)=>x.y-y.y).map(i=>({...i,ly:i.y}));for(let i=1;i<a.length;i++)if(a[i].ly<a[i-1].ly+52)a[i].ly=a[i-1].ly+52;return a;};
+    coll(S.map(s=>({y:ys(s.pts[s.pts.length-1].t),c:s.color,tx:formatTime(s.pts[s.pts.length-1].t),me:s.me}))).forEach(l=>{
+      if(Math.abs(l.ly-l.y)>4){ctx.beginPath();ctx.moveTo(ox+R+14,l.y);ctx.lineTo(ox+R+26,l.ly);ctx.lineWidth=3;ctx.strokeStyle=l.c;ctx.globalAlpha=.5;ctx.stroke();ctx.globalAlpha=1;}
+      TB(l.tx,ox+R+34,l.ly+12,`${l.me?800:700} ${l.me?36:34}px ${F}`,l.c);
+    });
+    ctx.font=`600 34px ${F}`;
+    coll(S.map(s=>({y:ys(s.pts[0].t),c:s.color,tx:s.name,me:s.me}))).forEach(l=>{ctx.font=`${l.me?800:600} 34px ${F}`;TB(fit(l.tx,270),ox+L-30,l.ly+12,`${l.me?800:600} 34px ${F}`,l.c,'right');});
+  }
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareProgressImage(d){
+  const cv=await drawProgressImage(d);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-progress.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My progress on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-progress.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
 function StageProgressCard({stage,user,lb,myAttempts}){
   const [view,setView]=useState('you');
   const [topSeries,setTopSeries]=useState(null);
+  const [sharing,setSharing]=useState(false);
   const [tappedIdx,setTappedIdx]=useState(null);
 
   const top5Ids=useMemo(()=>(lb||[]).slice(0,5).map(e=>e.user_id).join(','),[lb]);
@@ -2477,10 +2565,21 @@ function StageProgressCard({stage,user,lb,myAttempts}){
   },[top5Ids,stage.id]);
 
   if((!myAttempts||myAttempts.length===0)&&(!lb||lb.length===0))return null;
+  const canShare=view==='you'?!!(myAttempts&&myAttempts.length>=2):!!(topSeries&&topSeries.some(s=>s.points.length>0));
+  const shareProgress=async()=>{
+    if(sharing||!canShare)return;
+    setSharing(true);
+    try{
+      await shareProgressImage({kind:view==='you'?'you':'top',name:stage.name,diff:stage.difficulty||'blue',len:stageLengthM(stage),date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
+        runs:(myAttempts||[]).map(a=>({t:a.time_ms,at:a.created_at})),
+        series:(topSeries||[]).filter(s=>s.points.length>0).map(s=>({name:s.name,color:s.color,me:s.name==='You',pts:s.points.map(p=>({t:p.time_ms,at:p.date}))}))});
+    }catch(e){console.log('share failed',e);}
+    setSharing(false);
+  };
 
   const Header=(
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-      <div style={{fontSize:14,fontWeight:700,color:C.text}}>Progress</div>
+      <div style={{display:"flex",alignItems:"center",gap:10}}><div style={{fontSize:14,fontWeight:700,color:C.text}}>Progress</div>{canShare&&<button className="tap" disabled={sharing} onClick={shareProgress} style={{flexShrink:0,height:28,display:"flex",alignItems:"center",gap:5,padding:"0 10px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:10,color:C.text,fontSize:12,fontWeight:700}}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}</div>
       <SegControl options={[{val:'you',label:'You'},{val:'top5',label:'Top 5'}]} value={view} onChange={v=>{setView(v);setTappedIdx(null);}}/>
     </div>
   );
