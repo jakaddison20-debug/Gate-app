@@ -9535,6 +9535,78 @@ async function shareCourseImage(d){
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 
+// Race day share card (story size, 1080 x 1920)
+async function drawRaceImage(d){
+  const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const fit=(t,max)=>{if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const T=(t,x,top,lh,font,col,al,ls)=>{ctx.textBaseline='middle';ctx.textAlign=al||'left';ctx.font=font;ctx.fillStyle=col;sp(ls||0);ctx.fillText(t,x,top+lh/2);sp(0);ctx.textAlign='left';};
+  const imgs=await Promise.all(d.top.map(r=>loadShareImg(r.avatar)));
+  ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
+  ctx.fillStyle=C.text;ctx.textBaseline='top';ctx.font=`800 58px ${F}`;sp(5);ctx.fillText('Rivl',P+90,252);sp(0);
+  ctx.textAlign='right';ctx.fillStyle=C.muted;ctx.font=`600 38px ${F}`;ctx.fillText(d.date,W-P,258);ctx.textAlign='left';
+  T('RACE DAY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  let ts=108;ctx.font=`800 ${ts}px ${F}`;sp(-2);while(ts>60&&ctx.measureText(d.course).width>W-P*2){ts-=4;ctx.font=`800 ${ts}px ${F}`;}sp(0);
+  T(fit(d.course,W-P*2),P,440+(108-ts)*0.5,130,`800 ${ts}px ${F}`,C.text,'left',-2);
+  T(`${d.count} stage${d.count===1?'':'s'} · ${d.date}`,P,586,52,`500 42px ${F}`,C.muted);
+  const solo=d.n<2,extra=!solo&&d.pos>3,hasGap=d.gap!=null;
+  if(hasGap){const good=d.gap<=0;T(`${(Math.abs(d.gap)/1000).toFixed(2)}s ${good?'clear of 2nd':'behind 1st'}`,P,650,84,`800 68px ${F}`,good?C.green:C.red,'left',-1.5);}
+  if(extra){
+    rrect(ctx,P,746,W-P*2,80,24);ctx.fillStyle='#FFF4E6';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#F5A55A';ctx.stroke();
+    T('P'+d.pos,P+32,761,50,`800 40px ${F}`,C.text);
+    T(`You finished ${ordinal(d.pos)} of ${d.n} riders`,P+120,761,50,`600 40px ${F}`,C.text);
+  }else T(solo?'First on this course':`You finished ${ordinal(d.pos)} of ${d.n} riders`,P,hasGap?744:650,52,`500 42px ${F}`,C.muted);
+  // podium: P2 left, P1 centre, P3 right (same as the results screen)
+  const py=850,bot=1440;
+  const spec={1:{x:540,r:90,cy:py+100,ny:py+215,top:py+330,ring:'#C9A227',bg:'#FDF9E8',bd:'#EDE0A6'},2:{x:215,r:74,cy:py+145,ny:py+260,top:py+375,ring:'#AEB2B8',bg:'#F5F5F5',bd:'#E6E6E6'},3:{x:865,r:74,cy:py+190,ny:py+305,top:py+420,ring:'#AD8158',bg:'#F5F5F5',bd:'#E6E6E6'}};
+  const cc={1:'#C9A227',2:'#AEB2B8',3:'#AD8158'};
+  const crown=(x,y,w,col)=>{ctx.save();ctx.translate(x,y);ctx.scale(w/24,w/24);ctx.fillStyle=col;ctx.strokeStyle=col;ctx.lineWidth=1;ctx.lineJoin='round';const p=new Path2D('M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z');ctx.fill(p);ctx.stroke(p);rrect(ctx,3,17,17,2.6,1);ctx.fill();ctx.restore();};
+  d.top.forEach((r,i)=>{
+    const k=i+1,s=spec[k];if(!s)return;
+    const isMe=r.id===d.meId;
+    ctx.beginPath();ctx.arc(s.x,s.cy,s.r+5,0,Math.PI*2);ctx.lineWidth=10;ctx.strokeStyle=s.ring;ctx.stroke();
+    ctx.save();ctx.beginPath();ctx.arc(s.x,s.cy,s.r,0,Math.PI*2);ctx.clip();
+    const im=imgs[i];
+    if(im&&im.naturalWidth){const sc=Math.max(2*s.r/im.naturalWidth,2*s.r/im.naturalHeight),w=im.naturalWidth*sc,h=im.naturalHeight*sc;ctx.drawImage(im,s.x-w/2,s.cy-h/2,w,h);}
+    else{ctx.fillStyle='#E6E6E6';ctx.fillRect(s.x-s.r,s.cy-s.r,2*s.r,2*s.r);T(isMe?'ME':initials(r.name),s.x,s.cy-s.r,2*s.r,`800 ${Math.round(s.r*0.8)}px ${F}`,C.muted,'center');}
+    ctx.restore();
+    ctx.font=`${isMe?800:700} 40px ${F}`;
+    T(fit(r.name,330),s.x,s.ny,50,`${isMe?800:700} 40px ${F}`,C.text,'center');
+    T(formatTime(r.time),s.x,s.ny+50,42,`500 34px ${F}`,C.muted,'center');
+    const bt=s.top+22,bh=bot-bt,gy=bt+(bh-118)/2,L=s.x-135;
+    ctx.beginPath();ctx.moveTo(L,bot);ctx.lineTo(L,bt+30);ctx.arcTo(L,bt,L+30,bt,30);ctx.lineTo(L+240,bt);ctx.arcTo(L+270,bt,L+270,bt+30,30);ctx.lineTo(L+270,bot);
+    ctx.fillStyle=s.bg;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=s.bd;ctx.stroke();
+    crown(s.x-30,gy,60,cc[k]);
+    T('P'+k,s.x,gy+50,68,`800 56px ${F}`,C.text,'center',-1);
+  });
+  ctx.fillStyle=C.border;ctx.fillRect(P,bot,W-P*2,3);
+  // course stats, lined up under the podium boxes
+  [[d.lenText,'Stage length'],[d.descText,'Descent'],[formatTime(d.total),'Course time']].forEach((v,i)=>{
+    const x=P+i*325,y=1466;
+    rrect(ctx,x+1.5,y+1.5,267,101,24);ctx.fillStyle=C.surface;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=C.border;ctx.stroke();
+    T(v[0],x+135,y+14,50,`800 40px ${F}`,C.text,'center');
+    T(v[1],x+135,y+64,32,`600 26px ${F}`,C.muted,'center');
+  });
+  ctx.textBaseline='top';ctx.font=`600 40px ${F}`;const a='Time your rides at ',b='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 40px ${F}`;const bw=ctx.measureText(b).width;const x0=(W-aw-bw)/2;ctx.font=`600 40px ${F}`;ctx.fillStyle=C.muted;ctx.fillText(a,x0,1612);ctx.font=`800 40px ${F}`;ctx.fillStyle=C.text;ctx.fillText(b,x0+aw,1612);
+  return cv;
+}
+async function shareRaceImage(d){
+  let ft=0,got=false;
+  try{const ds=await Promise.all(d.cs.map(s=>stageDescentFt(s).catch(()=>null)));ds.forEach(v=>{if(v!=null){ft+=v;got=true;}});}catch(e){}
+  const cv=await drawRaceImage({...d,lenText:formatDist(d.len),descText:got?`${fatCommas(ft)} ft`:'–'});
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob)return;
+  const file=new File([blob],'rivl-race-day.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:'My Rivl race day'});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-race-day.png';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
 function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
   const [tab,setTab]=useState("overall");
   const [res,setRes]=useState(null);
@@ -9678,7 +9750,7 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
           try{
             const win=res.stages.find(x=>x.winner&&x.winner.me);
             const stats=[[formatDist(dist),"Distance"],[climb!=null?`${climb} m`:"—","Climbing"],[out!=null?durTxt(out):"—","Out on the hill"],[tops.length?`${Math.round(Math.max(...tops))} mph`:"—","Top speed"]];
-            await shareCourseImage({course:course.name,date:new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),count:courseStages.length,pos:me+1,n,total:myTotal,gap:pill,win:win?win.stage.name:null,stats,stages:res.stages.map(x=>({name:x.stage.name,diff:x.stage.difficulty,pos:x.pos,time:x.mine}))});
+            await shareRaceImage({top:res.overall.slice(0,3),meId:user.id,len:stageLen,cs:courseStages,course:course.name,date:new Date(finishedAt).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}),count:courseStages.length,pos:me+1,n,total:myTotal,gap:pill,win:win?win.stage.name:null,stats,stages:res.stages.map(x=>({name:x.stage.name,diff:x.stage.difficulty,pos:x.pos,time:x.mine}))});
           }catch(e){console.log('share failed',e);}
           setSharing(false);
         }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700,opacity:res?1:0.5}}>
