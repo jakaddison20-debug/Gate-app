@@ -486,7 +486,36 @@ function formatDist(m){return m>=1000?`${(m/1000).toFixed(1)}km`:`${Math.round(m
 function timeAgo(iso){const s=(Date.now()-new Date(iso).getTime())/1000;if(s<60)return'just now';if(s<3600)return`${Math.floor(s/60)}m ago`;if(s<86400)return`${Math.floor(s/3600)}h ago`;if(s<604800)return`${Math.floor(s/86400)}d ago`;return new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short'});}
 function playBeep(freq=880,duration=150){try{const ctx=new(window.AudioContext||window.webkitAudioContext)();const osc=ctx.createOscillator();const gain=ctx.createGain();osc.connect(gain);gain.connect(ctx.destination);osc.frequency.value=freq;osc.type='sine';gain.gain.setValueAtTime(0.3,ctx.currentTime);gain.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+duration/1000);osc.start();osc.stop(ctx.currentTime+duration/1000);}catch(e){console.log(e);}}
 function logEvent(userId,type,message,stageId=null,context=null){if(!userId)return Promise.resolve();return supabase.from('app_events').insert({user_id:userId,event_type:type,message,stage_id:stageId?String(stageId):null,context}).then(()=>{}).catch(err=>console.log('logEvent failed:',err?.message||err));}
-async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id}){
+// ---------- Airtime: spots jumps from the phone's motion sensor (beta) ----------
+function airtimeOn(){try{return localStorage.getItem('rivl_airtime')==='1';}catch(e){return false;}}
+async function requestMotion(){
+  try{
+    if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){const r=await DeviceMotionEvent.requestPermission();return r==='granted';}
+    return typeof DeviceMotionEvent!=='undefined'||('ondevicemotion' in window);
+  }catch(e){return false;}
+}
+// In the air = the phone is in free fall (total pull well under 1 g) for a short while, then it lands with a thump
+function makeAirDetector(){
+  const LOW=3.5,SPIKE=13,MIN_MS=180,GAP_MS=90,LAND_MS=450,MAX_MS=4000;
+  let evs=0,lowS=null,lowL=0;const jumps=[];
+  return{
+    push(e){
+      const g=e&&e.accelerationIncludingGravity;if(!g||g.x==null||g.y==null||g.z==null)return;
+      const t=Date.now(),a=Math.sqrt(g.x*g.x+g.y*g.y+g.z*g.z);evs++;
+      if(a<LOW){if(lowS===null||t-lowL>GAP_MS)lowS=t;lowL=t;return;}
+      if(lowS===null)return;
+      const gap=t-lowL;
+      if(a>=SPIKE&&gap<=LAND_MS){const d=lowL-lowS;if(d>=MIN_MS&&d<=MAX_MS)jumps.push({s:lowS,d});lowS=null;return;}
+      if(gap>LAND_MS)lowS=null;
+    },
+    result(start,dur){
+      if(!evs)return{off:true};
+      const js=jumps.filter(j=>j.s>=start-500&&j.s<=start+dur+500);
+      return{ms:Math.round(js.reduce((a,j)=>a+j.d,0)),n:js.length,max:Math.round(js.reduce((a,j)=>Math.max(a,j.d),0)),j:js.map(j=>[Math.max(0,Math.min(1,(j.s+j.d/2-start)/Math.max(dur,1))),j.d])};
+    }
+  };
+}
+async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id,air_ms,air_jumps,air_max_ms}){
   const overallRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).order('time_ms',{ascending:true}).limit(1);
   const ownRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('user_id',user_id).order('time_ms',{ascending:true}).limit(1);
   if(overallRes.error)throw overallRes.error;if(ownRes.error)throw ownRes.error; // bad signal: try again later rather than guess records
@@ -495,10 +524,12 @@ async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bik
   const payload={stage_id,user_id,time_ms};if(client_id)payload.client_id=client_id;
   if(created_at)payload.created_at=created_at;
   if(bike_id)payload.bike_id=bike_id;
+  if(air_ms!=null){payload.air_ms=air_ms;payload.air_jumps=air_jumps;payload.air_max_ms=air_max_ms;}
   if(challenge_ids&&challenge_ids.length)payload.challenge_ids=challenge_ids;
   let{error}=await supabase.from('stage_times').insert(payload);
   if(error&&error.code==='23505'&&client_id)return{dup:true}; // this run already went up on an earlier try
   if(error&&client_id&&/client_id/.test(error.message||"")){delete payload.client_id;({error}=await supabase.from('stage_times').insert(payload));} // SQL not run yet
+  if(error&&payload.air_ms!=null&&/air_/.test(error.message||"")){delete payload.air_ms;delete payload.air_jumps;delete payload.air_max_ms;({error}=await supabase.from('stage_times').insert(payload));} // airtime SQL not run yet
   if(error)throw error;
   // Keep the GPS path of your best run on this stage (powers the speed/gap charts). Never fails the save.
   if(trace&&trace.length>=3&&(ownPrevBest===null||time_ms<ownPrevBest)){
@@ -941,6 +972,8 @@ const handleAvatarUpload=async(e)=>{alert("handler fired");try{const file=e.targ
             <SegControl options={[{val:"high",label:"High"},{val:"balanced",label:"Balanced"}]} value={s.gpsAccuracy} onChange={v=>update("gpsAccuracy",v)}/>
           }/>
         </Section>
+
+        <Section title="Racing"><AirtimeSetting/></Section>
 
         {/* Notifications */}
         <Section title="Notifications">
@@ -9533,6 +9566,40 @@ function stageOutcome(base,stageId,timeMs){
   };
 }
 
+const AirIcon=({color=C.blue,size=16})=><svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 20.5h19"/><path d="M3 20.5l7.5-6.5v6.5"/><path d="M12 11.5C14.5 4.5 19.5 4.5 20.5 12"/><path d="M18.2 10.4l2.4 2.1 1.6-2.7"/></svg>;
+function AirCard({air}){
+  if(!air)return null;
+  const fmt=ms=>(ms/1000).toFixed(1)+"s";
+  const stat=(v,l)=><div><div style={{fontSize:22,fontWeight:800,color:C.text,lineHeight:1.1}}>{v}</div><div style={{fontSize:11,color:C.muted,marginTop:2}}>{l}</div></div>;
+  return(
+    <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:14,marginBottom:16}}>
+      <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:air.off||air.n===0?8:12}}><AirIcon/><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Airtime</div></div>
+      {air.off?<div style={{fontSize:13,color:C.muted,lineHeight:1.4}}>No motion data from your phone. Check that motion access is allowed for Rivl.</div>
+      :air.n===0?<div style={{fontSize:14,color:C.muted}}>No air this run</div>
+      :<>
+        <div style={{display:"flex",gap:28}}>{stat(fmt(air.ms),"In the air")}{stat(String(air.n),air.n===1?"Jump":"Jumps")}{stat(fmt(air.max),"Biggest")}</div>
+        <div style={{position:"relative",height:30,margin:"14px 4px 0"}}>
+          <div style={{position:"absolute",left:0,right:0,top:20,height:3,borderRadius:2,background:C.border}}/>
+          {air.j.map((j,i)=>{const d=10+Math.min(1,j[1]/1200)*10;return <div key={i} style={{position:"absolute",left:`${j[0]*100}%`,top:21.5-d/2,width:d,height:d,marginLeft:-d/2,borderRadius:"50%",background:C.blue,border:"2px solid #fff",boxShadow:`0 0 0 1px ${C.blue}`,boxSizing:"border-box"}}/>;})}
+          <div style={{position:"absolute",left:-3,top:16,width:10,height:10,borderRadius:"50%",background:C.green,border:"2px solid #fff",boxShadow:`0 0 0 1px ${C.border}`,boxSizing:"border-box"}}/>
+          <div style={{position:"absolute",right:-3,top:16,width:10,height:10,borderRadius:"50%",background:C.red,border:"2px solid #fff",boxShadow:`0 0 0 1px ${C.border}`,boxSizing:"border-box"}}/>
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",fontSize:9,color:C.muted,marginTop:3}}><span>Start</span><span>Finish</span></div>
+      </>}
+    </div>
+  );
+}
+function AirtimeSetting(){
+  const [on,setOn]=useState(airtimeOn());
+  const [msg,setMsg]=useState("");
+  const flip=async()=>{
+    if(on){try{localStorage.setItem('rivl_airtime','0');}catch(e){}setOn(false);setMsg("");return;}
+    const ok=await requestMotion();
+    if(ok){try{localStorage.setItem('rivl_airtime','1');}catch(e){}setOn(true);setMsg("");}
+    else setMsg("Motion access is blocked. Allow it for Rivl in your phone's settings, then try again.");
+  };
+  return <Row noBorder label={<span>Airtime<span style={{fontSize:10,fontWeight:800,color:"#92400E",background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:4,padding:"1px 5px",letterSpacing:0.3,marginLeft:6,verticalAlign:1}}>BETA</span></span>} sub={msg||(on?"Spots jumps with your phone's motion sensor while you race":"Off. No jumps are tracked")} right={<Toggle value={on} onChange={flip}/>}/>;
+}
 function RaceBadge({kind}){
   if(!kind)return null;
   const rec=kind==='record';
@@ -9602,6 +9669,7 @@ function RaceStageComplete({base,splits,courseStages,stageIndex,totalStages,isLa
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
         <SavedOnPhoneBox cid={last.cid} style={{marginBottom:16}}/>
+        <AirCard air={last.air}/>
         <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Splits so far</div>
         {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} out={stageOutcome(base,s.stageId,s.time)}/>)}
         {nextName&&<div style={{textAlign:"center",padding:"10px 0 0",fontSize:13,color:C.muted}}>Next: <span style={{fontWeight:600,color:C.text}}>{nextName}</span></div>}
@@ -9994,6 +10062,7 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
         <div style={{fontSize:13,color:C.muted,margin:"14px 0 20px"}}>{dist} timed</div>
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
+        {splits.length===1&&<AirCard air={splits[0].air}/>}
         <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Stage Breakdown</div>
         {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} out={stageOutcome(base,s.stageId,s.time)}/>)}
       </div>
@@ -10091,6 +10160,14 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const handRef=useRef(null); // "Finish here": saves the run, only set when it's allowed
   const [hand,setHand]=useState(null); // {ok,msg,ms} for the Finish here button
   const [guide,setGuide]=useState(null); // stage guide: where you are on the stage line, off the stage or not
+  const airDetRef=useRef(null); // airtime detector, runs only while a stage is being raced
+  useEffect(()=>{
+    if(phase!=="racing"||!airtimeOn()){airDetRef.current=null;return;}
+    const det=makeAirDetector();airDetRef.current=det;
+    const on=e=>det.push(e);
+    window.addEventListener('devicemotion',on);
+    return()=>window.removeEventListener('devicemotion',on);
+  },[phase]);
   const gapSeriesRef=useRef([]); // ghost racing: gap to the ghost along the stage, for the finish screen
   const [handAsk,setHandAsk]=useState(null); // time shown in the "Save this run?" sheet
   const traceRef=useRef([]);
@@ -10215,6 +10292,7 @@ const armCheckRef=useRef(false);
 const tryArm=()=>{
   const go=()=>{unlockGuideAudio();setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
   if(armCheckRef.current)return;
+  if(airtimeOn())requestMotion(); // iPhone only allows the motion prompt straight from a tap
   if(!navigator.geolocation||!currentStage||!currentStage.start){go();return;}
   armCheckRef.current=true;
   navigator.geolocation.getCurrentPosition(pos=>{
@@ -10229,7 +10307,7 @@ const startCountdown=(crossTs=null)=>{endLeg(crossTs||Date.now());playBeep(880,1
 playBeep(440,250);
 clearInterval(timerRef.current);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=null;
 const finalTime=Math.round(crossTs?Math.max(0,crossTs-startTimeRef.current):timerMsRef.current);  
-const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})(),ghostGaps:gapSeriesRef.current.slice()};
+const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})(),ghostGaps:gapSeriesRef.current.slice(),air:(()=>{try{return airDetRef.current?airDetRef.current.result(startTimeRef.current,finalTime):null;}catch(e){return null;}})()};
 setSplits(prev=>[...prev,newSplit]);
 // Mashup: update best per stage
 if(isMashup){
@@ -10243,7 +10321,7 @@ if(saveTime&&!isPractice){
   const entry={stage_id:currentStage.id,stage_name:currentStage.name,user_id:user.id,time_ms:finalTime,created_at:new Date(crossTs||Date.now()).toISOString(),bike_id:ACTIVE_BIKE_ID,trace:compactTrace(traceRef.current),challenge_ids:addedRef.current.length?addedRef.current.slice():undefined};
   if(addedRef.current.length)setAddedRuns(n=>n+1);
   addedRef.current=[];setAddedIds([]);
-  entry.client_id=cid;
+  entry.client_id=cid;if(newSplit.air&&!newSplit.air.off){entry.air_ms=newSplit.air.ms;entry.air_jumps=newSplit.air.n;entry.air_max_ms=newSplit.air.max;}
   queueOfflineTime(entry); // saved on the phone first, so it can't be lost
   syncOfflineTimes().then(()=>onActivity&&onActivity());
 }
