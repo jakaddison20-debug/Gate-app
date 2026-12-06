@@ -9617,8 +9617,20 @@ function AirtimeSetting(){
   };
   return <Row noBorder label={<span>Airtime<span style={{fontSize:10,fontWeight:800,color:"#92400E",background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:4,padding:"1px 5px",letterSpacing:0.3,marginLeft:6,verticalAlign:1}}>BETA</span></span>} sub={msg||(on?"Spots jumps with your phone's motion sensor while you race":"Off. No jumps are tracked")} right={<Toggle value={on} onChange={flip}/>}/>;
 }
+const NotRankedPill=()=><div style={{display:"flex",justifyContent:"center",marginTop:10}}><div style={{display:"inline-flex",alignItems:"center",padding:"6px 12px",borderRadius:999,background:C.surface,border:`1px solid ${C.border}`,color:C.muted,fontSize:14,fontWeight:700}}>Not ranked</div></div>;
+function EstNotice({ms}){
+  const s=Math.max(1,Math.round((ms||0)/1000));
+  return(
+    <div style={{background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:14,padding:14,marginBottom:16}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#92400E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><div style={{fontSize:14,fontWeight:700,color:"#92400E"}}>Rivl left the screen for {s}s</div></div>
+      <div style={{fontSize:13,color:C.muted,lineHeight:1.45}}>GPS stopped recording, so this time is an estimate. It's saved to your history, but it won't count on leaderboards or records.</div>
+      <div style={{fontSize:12.5,color:"#92400E",fontWeight:600,marginTop:8}}>Tip: Guided Access keeps your phone on Rivl while you ride.</div>
+    </div>
+  );
+}
 function RaceBadge({kind}){
   if(!kind)return null;
+  if(kind==='est')return(<><div style={{width:76,height:76,borderRadius:"50%",background:"#FFFBEB",border:"1px solid #F3E3B0",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 10px"}}><span style={{fontSize:34,fontWeight:800,color:"#92400E",lineHeight:1}}>≈</span></div><div style={{fontSize:12,fontWeight:800,letterSpacing:1,color:"#92400E",marginBottom:8}}>ESTIMATED TIME</div></>);
   const rec=kind==='record';
   return(
     <>
@@ -9646,7 +9658,15 @@ function RaceDeltaPill({delta,vs}){
   );
 }
 
-function RaceRow({i,name,time,out}){
+function RaceRow({i,name,time,out,est}){
+  if(est)return(
+    <div style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:C.surface,borderRadius:12,marginBottom:8,border:`1px solid ${C.border}`}}>
+      <div style={{width:32,height:32,borderRadius:"50%",background:"#fff",border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,fontWeight:700,color:C.text,flexShrink:0}}>{i+1}</div>
+      <div style={{flex:1,minWidth:0}}><div style={{fontSize:14,fontWeight:600,color:C.text}}>{name}</div><div style={{fontSize:11,color:C.muted,marginTop:1}}>Not ranked</div></div>
+      <span style={{fontSize:10,fontWeight:800,color:"#92400E",background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:4,padding:"2px 5px"}}>EST</span>
+      <div style={{textAlign:"right"}}><div style={{fontSize:16,fontWeight:700,color:C.text}}>{formatTime(time)}</div></div>
+    </div>
+  );
   const first=out.prev===null,col=first?C.text:(out.delta<0?C.green:C.red);
   const sub=first?'First run':(out.delta<0?'Previous best ':'Best ')+formatTime(out.prev);
   return(
@@ -9688,7 +9708,7 @@ function RaceStageComplete({base,splits,courseStages,stageIndex,totalStages,isLa
         <SavedOnPhoneBox cid={last.cid} style={{marginBottom:16}}/>
         <AirCard air={last.air}/>
         <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Splits so far</div>
-        {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} out={stageOutcome(base,s.stageId,s.time)}/>)}
+        {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} est={!!s.est} out={stageOutcome(base,s.stageId,s.time)}/>)}
         {nextName&&<div style={{textAlign:"center",padding:"10px 0 0",fontSize:13,color:C.muted}}>Next: <span style={{fontWeight:600,color:C.text}}>{nextName}</span></div>}
       </div>
       <RaceNextBtn onClick={onNext}>{isLast?"See Results →":"Next Stage →"}</RaceNextBtn>
@@ -10060,8 +10080,9 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
   const delta=prevTotal===null?null:total-prevTotal;
   const gh=totalStages===1&&course.ghost?course.ghost:null; // ghost racing
   const anyRecord=splits.some(s=>stageOutcome(base,s.stageId,s.time).record);
-  const kind=anyRecord?'record':(delta!==null&&delta<0?'pb':null);
-  const col=delta===null?C.text:(delta<0?C.green:C.red);
+  const est=splits.some(s=>s.est);
+  const kind=est?'est':anyRecord?'record':(delta!==null&&delta<0?'pb':null);
+  const col=est||delta===null?C.text:(delta<0?C.green:C.red);
   const dist=formatDist(courseStages.reduce((a,s)=>a+haversine(s.start,s.finish),0));
   
   return(
@@ -10074,18 +10095,19 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
       <div style={{padding:"24px 20px 0",textAlign:"center",borderTop:`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`}}>
         <div style={{fontSize:12,color:C.muted,fontWeight:600,letterSpacing:1,marginBottom:6}}>TOTAL TIME</div>
         <div style={{fontSize:52,fontWeight:800,color:col,fontVariantNumeric:"tabular-nums",lineHeight:1.1}}>{formatTime(total)}</div>
-        {gh?<RaceDeltaPill delta={total-gh.ms} vs={`vs ${gh.kind==="goal"?"your goal":gh.kind==="pb"?"your best":gh.who} ${formatTime(gh.ms)}`}/>:<RaceDeltaPill delta={delta} vs={prevTotal===null?"First run on this course":`vs your best ${formatTime(prevTotal)}`}/>}
-        {gh&&<GhostResult gh={gh} total={total} gaps={splits[0]&&splits[0].ghostGaps}/>}
+        {est?<NotRankedPill/>:gh?<RaceDeltaPill delta={total-gh.ms} vs={`vs ${gh.kind==="goal"?"your goal":gh.kind==="pb"?"your best":gh.who} ${formatTime(gh.ms)}`}/>:<RaceDeltaPill delta={delta} vs={prevTotal===null?"First run on this course":`vs your best ${formatTime(prevTotal)}`}/>}
+        {gh&&!est&&<GhostResult gh={gh} total={total} gaps={splits[0]&&splits[0].ghostGaps}/>}
         <div style={{fontSize:13,color:C.muted,margin:"14px 0 20px"}}>{dist} timed</div>
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
         {splits.length===1&&<AirCard air={splits[0].air}/>}
+        {est&&<EstNotice ms={splits.reduce((a,s)=>a+(s.offMs||0),0)}/>}
         <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Stage Breakdown</div>
-        {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} out={stageOutcome(base,s.stageId,s.time)}/>)}
+        {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} est={!!s.est} out={stageOutcome(base,s.stageId,s.time)}/>)}
       </div>
       <SavedOnPhoneBox cid={savedCid||(totalStages===1&&splits[0]?splits[0].cid:null)} style={{margin:"0 20px 12px"}}/>
       <H2hSaveStrip live={liveChallenges} count={addedRuns}/>
-      {totalStages===1&&delta!==null&&delta<0?<div style={{padding:"16px 20px 36px",display:"flex",gap:10}}>
+      {!est&&totalStages===1&&delta!==null&&delta<0?<div style={{padding:"16px 20px 36px",display:"flex",gap:10}}>
         <button className="tap" disabled={sharing} onClick={async()=>{
           setSharing(true);
           try{
