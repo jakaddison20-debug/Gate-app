@@ -80,7 +80,8 @@ const START_GATE_RADIUS=20; // start gate detection radius (timing no longer dep
 const GPS_MAX_ACC_M=50;    // ignore fixes the phone says are worse than 50 m (guesses from wifi/phone masts)
 const FINISH_STOP_M=15;     // stopped within 15 m of the finish pin at the end of the stage...
 const FINISH_STOP_MS=3000;  // ...for 3 s = you've finished (phones often send no GPS at all while you stand still)
-const GPS_ROUGH_ACC_M=80;  // rough fixes (50-80 m) still count for the finish safety net when good GPS has dropped out
+const GPS_ROUGH_ACC_M=80;
+const EST_OFF_MS=5000; // Rivl off screen this long mid-run = the time is an estimate and is not ranked  // rough fixes (50-80 m) still count for the finish safety net when good GPS has dropped out
 const GPS_MAX_SPEED_MS=30; // ignore jumps faster than 30 m/s (67 mph)...
 const GPS_MAX_REJECTS=3;   // ...unless it keeps happening, then trust the new position
 function segClosest(prevPos,currPos,gate){
@@ -516,15 +517,16 @@ function makeAirDetector(){
     }
   };
 }
-async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id,air_ms,air_jumps,air_max_ms}){
-  const overallRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).order('time_ms',{ascending:true}).limit(1);
-  const ownRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('user_id',user_id).order('time_ms',{ascending:true}).limit(1);
+async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id,ranked,off_screen_ms,air_ms,air_jumps,air_max_ms}){
+  const overallRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('ranked',true).order('time_ms',{ascending:true}).limit(1);
+  const ownRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('user_id',user_id).eq('ranked',true).order('time_ms',{ascending:true}).limit(1);
   if(overallRes.error)throw overallRes.error;if(ownRes.error)throw ownRes.error; // bad signal: try again later rather than guess records
   const prevBest=overallRes.data&&overallRes.data[0]?overallRes.data[0].time_ms:null;
   const ownPrevBest=ownRes.data&&ownRes.data[0]?ownRes.data[0].time_ms:null;
   const payload={stage_id,user_id,time_ms};if(client_id)payload.client_id=client_id;
   if(created_at)payload.created_at=created_at;
   if(bike_id)payload.bike_id=bike_id;
+  if(ranked===false){payload.ranked=false;payload.off_screen_ms=off_screen_ms||null;}
   if(air_ms!=null){payload.air_ms=air_ms;payload.air_jumps=air_jumps;payload.air_max_ms=air_max_ms;}
   if(challenge_ids&&challenge_ids.length)payload.challenge_ids=challenge_ids;
   let{error}=await supabase.from('stage_times').insert(payload);
@@ -533,7 +535,7 @@ async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bik
   if(error&&payload.air_ms!=null&&/air_/.test(error.message||"")){delete payload.air_ms;delete payload.air_jumps;delete payload.air_max_ms;({error}=await supabase.from('stage_times').insert(payload));} // airtime SQL not run yet
   if(error)throw error;
   // Keep the GPS path of your best run on this stage (powers the speed/gap charts). Never fails the save.
-  if(trace&&trace.length>=3&&(ownPrevBest===null||time_ms<ownPrevBest)){
+  if(ranked!==false&&trace&&trace.length>=3&&(ownPrevBest===null||time_ms<ownPrevBest)){
     try{
       const{error:traceErr}=await supabase.from('run_traces').upsert({user_id,stage_id:String(stage_id),time_ms,points:trace},{onConflict:'user_id,stage_id'});
       if(traceErr)console.log('trace save failed',traceErr.message);
@@ -546,7 +548,7 @@ async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bik
       if(histErr){console.log('trace history save failed',histErr.message);logEvent(user_id,'trace_error',histErr.message,String(stage_id),{code:histErr.code});}
     }catch(e){console.log('trace history save failed',e);}
   }
-  const out={record:prevBest===null||time_ms<prevBest,pb:ownPrevBest!==null&&time_ms<ownPrevBest};
+  const out=ranked===false?{record:false,pb:false}:{record:prevBest===null||time_ms<prevBest,pb:ownPrevBest!==null&&time_ms<ownPrevBest};
   if(out.record)logEvent(user_id,'stage_record',`set a new record on ${stage_name} · ${formatTime(time_ms)}`,stage_id,{time_ms});
   else if(out.pb)logEvent(user_id,'personal_best',`set a new personal best on ${stage_name} · ${formatTime(time_ms)}`,stage_id,{time_ms});
   return out;
@@ -10168,6 +10170,14 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const countRef=useRef(null);
   const gpsRef=useRef(null);
   const startTimeRef=useRef(0);
+  const offRef=useRef({ms:0,at:null}); // how long Rivl was off screen during this run
+  useEffect(()=>{
+    if(phase!=="racing")return;
+    offRef.current={ms:0,at:null};
+    const on=()=>{const o=offRef.current;if(document.visibilityState==="hidden"){if(o.at===null)o.at=Date.now();}else if(o.at!==null){o.ms+=Date.now()-o.at;o.at=null;}};
+    document.addEventListener("visibilitychange",on);
+    return()=>document.removeEventListener("visibilitychange",on);
+  },[phase]);
   const [addedIds,setAddedIds]=useState([]);const addedRef=useRef([]);const [addedRuns,setAddedRuns]=useState(0);
   const toggleChallenge=id=>{const n=addedRef.current.includes(id)?addedRef.current.filter(x=>x!==id):[...addedRef.current,id];addedRef.current=n;setAddedIds(n);};
   
@@ -10322,7 +10332,7 @@ const startCountdown=(crossTs=null)=>{endLeg(crossTs||Date.now());playBeep(880,1
 playBeep(440,250);
 clearInterval(timerRef.current);clearTimeout(finishTimeoutRef.current);finishTimeoutRef.current=null;
 const finalTime=Math.round(crossTs?Math.max(0,crossTs-startTimeRef.current):timerMsRef.current);  
-const cid=newClientId();const newSplit={stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})(),ghostGaps:gapSeriesRef.current.slice(),air:(()=>{try{return airDetRef.current?airDetRef.current.result(startTimeRef.current,finalTime):null;}catch(e){return null;}})()};
+const cid=newClientId();const offMs=Math.round(offRef.current.ms+(offRef.current.at!==null?Date.now()-offRef.current.at:0));const newSplit={est:offMs>=EST_OFF_MS&&!isPractice,offMs,stageId:currentStage.id,name:currentStage.name,time:finalTime,cid,top:(()=>{try{return topMphFromTrace(compactTrace(traceRef.current));}catch(e){return null;}})(),ghostGaps:gapSeriesRef.current.slice(),air:(()=>{try{return airDetRef.current?airDetRef.current.result(startTimeRef.current,finalTime):null;}catch(e){return null;}})()};
 setSplits(prev=>[...prev,newSplit]);
 // Mashup: update best per stage
 if(isMashup){
@@ -10336,7 +10346,7 @@ if(saveTime&&!isPractice){
   const entry={stage_id:currentStage.id,stage_name:currentStage.name,user_id:user.id,time_ms:finalTime,created_at:new Date(crossTs||Date.now()).toISOString(),bike_id:ACTIVE_BIKE_ID,trace:compactTrace(traceRef.current),challenge_ids:addedRef.current.length?addedRef.current.slice():undefined};
   if(addedRef.current.length)setAddedRuns(n=>n+1);
   addedRef.current=[];setAddedIds([]);
-  entry.client_id=cid;if(newSplit.air&&!newSplit.air.off){entry.air_ms=newSplit.air.ms;entry.air_jumps=newSplit.air.n;entry.air_max_ms=newSplit.air.max;}
+  entry.client_id=cid;if(newSplit.est){entry.ranked=false;entry.off_screen_ms=newSplit.offMs;}if(newSplit.air&&!newSplit.air.off){entry.air_ms=newSplit.air.ms;entry.air_jumps=newSplit.air.n;entry.air_max_ms=newSplit.air.max;}
   queueOfflineTime(entry); // saved on the phone first, so it can't be lost
   syncOfflineTimes().then(()=>onActivity&&onActivity());
 }
