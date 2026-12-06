@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { createClient } from '@supabase/supabase-js';
 import { Analytics } from "@vercel/analytics/react";
 // ---- Signal: is Rivl reaching its servers? (drives the "No signal" pill) ----
@@ -3629,7 +3630,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 <div style={{padding:"16px 16px 0"}}>
         
                 <button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
-        {ghostPick&&user&&<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myAttempts} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>}
+        {ghostPick&&user&&createPortal(<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myAttempts} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>,document.body)}
         {isCreator&&onDelete&&<button className="tap" onClick={()=>onDelete(stage.id)} style={{width:"100%",background:"none",border:"none",padding:"8px 0 12px",color:C.red,fontSize:13,fontWeight:600}}>Delete stage</button>}
 
                 <button className="tap" style={{width:"100%",height:38,background:"#fff",border:`1px solid ${C.border}`,borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",gap:7,boxShadow:"0 1px 2px rgba(0,0,0,0.04)",marginTop:8}}>
