@@ -3465,6 +3465,7 @@ const [editingName,setEditingName]=useState(false);
 const [nameVal,setNameVal]=useState(stage.name);
 const [savingName,setSavingName]=useState(false);
 const [difficulty,setDifficulty]=useState(stage.difficulty||'blue');
+const [privacy,setPrivacy]=useState(stage.privacy||'private');
 const [editingDifficulty,setEditingDifficulty]=useState(false);
 const [builtBy,setBuiltBy]=useState(stage.built_by||'');
 const [editingBuiltBy,setEditingBuiltBy]=useState(false);
@@ -3492,11 +3493,11 @@ const saveEdits=async()=>{
   const nm=nameVal.trim()||stage.name;
   const bb=builtByVal.trim().slice(0,60);
   setSavingName(true);
-  const{error}=await supabase.from('stages').update({name:nm,built_by:bb||null,difficulty}).eq('id',stage.id);
+  const{error}=await supabase.from('stages').update({name:nm,built_by:bb||null,difficulty,privacy}).eq('id',stage.id);
   setSavingName(false);
   if(error){alert(error.message);return;}
   const renamed=nm!==stage.name;
-  stage.built_by=bb||null;stage.difficulty=difficulty;
+  stage.built_by=bb||null;stage.difficulty=difficulty;stage.privacy=privacy;
   setNameVal(nm);setBuiltBy(bb);setBuiltByVal(bb);
   if(renamed&&onRename)onRename(stage.id,nm);
   setEditingName(false);
@@ -3552,9 +3553,16 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 </div>
 <div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>TRAIL BUILT BY</div>
 <input value={builtByVal} maxLength={60} onChange={e=>setBuiltByVal(e.target.value)} placeholder="Who built this trail? (optional)" style={{width:"100%",boxSizing:"border-box",fontSize:13,color:C.text,border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 10px",background:"#fff"}}/>
+<div style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.6,margin:"12px 0 6px"}}>WHO CAN SEE IT</div>
+<div style={{display:"flex",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:3,gap:2}}>
+{[{val:"private",label:"Private",Ic:Icon.Lock},{val:"group",label:"Group",Ic:Icon.Users},{val:"public",label:"Public",Ic:Icon.Globe}].map(({val,label,Ic})=>{const on=privacy===val;return(
+<button key={val} className="tap" onClick={()=>setPrivacy(val)} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"8px 0",borderRadius:8,border:"none",background:on?C.surface:"transparent",boxShadow:on?"0 1px 3px rgba(0,0,0,0.1)":"none",fontSize:13,fontWeight:on?700:500,color:on?C.blue:C.muted}}><Ic size={13} color={on?C.blue:C.muted}/>{label}</button>
+);})}
+</div>
+<div style={{fontSize:11.5,color:C.muted,margin:"6px 2px 0",lineHeight:1.4}}>{STAGE_PRIVACY_SUB[privacy]}</div>
 <div style={{display:"flex",alignItems:"center",gap:8,marginTop:12}}>
 <button className="tap" onClick={saveEdits} disabled={savingName} style={{flex:1,background:C.blue,border:"none",borderRadius:8,padding:"9px 12px",color:"#fff",fontSize:13,fontWeight:700}}>{savingName?"…":"Save"}</button>
-<button className="tap" onClick={()=>{setEditingName(false);setNameVal(stage.name);setBuiltByVal(builtBy);setDifficulty(stage.difficulty||'blue');}} style={{background:"none",border:"none",color:C.muted,fontSize:13,padding:"0 8px"}}>Cancel</button>
+<button className="tap" onClick={()=>{setEditingName(false);setNameVal(stage.name);setBuiltByVal(builtBy);setDifficulty(stage.difficulty||'blue');setPrivacy(stage.privacy||'private');}} style={{background:"none",border:"none",color:C.muted,fontSize:13,padding:"0 8px"}}>Cancel</button>
 </div>
 </div>
 )}
