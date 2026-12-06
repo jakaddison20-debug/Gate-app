@@ -561,6 +561,20 @@ function saveOfflineTimesQueue(q){try{localStorage.setItem('gate_offline_times',
 function queueOfflineTime(entry){const q=getOfflineTimesQueue();q.push(entry);saveOfflineTimesQueue(q);}
 function newClientId(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(e){}return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12);}
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
+// ---------- New stages: kept on the phone if there's no signal, uploaded when it's back ----------
+const PENDING_STAGES_KEY='rivl_pending_stages';
+function getPendingStages(){try{return JSON.parse(localStorage.getItem(PENDING_STAGES_KEY)||'[]');}catch(e){return [];}}
+function setPendingStages(q){try{localStorage.setItem(PENDING_STAGES_KEY,JSON.stringify(q));}catch(e){}}
+const isNetErr=e=>!!e&&/load failed|failed to fetch|networkerror|network request failed|timeout|offline|fetch/i.test(String((e&&e.message)||e));
+function stageRow(s,uid){return{name:s.name,note:s.note,privacy:s.privacy,difficulty:s.difficulty,built_by:s.builtBy||null,start_lat:s.start.lat,start_lng:s.start.lng,finish_lat:s.finish.lat,finish_lng:s.finish.lng,created_by:uid,line_coords:s.lineCoords||null};}
+async function insertStageRow(row){
+  const r=await withTimeout(supabase.from('stages').insert(row).select().single(),20000).catch(e=>({data:null,error:{message:String((e&&e.message)||e)}}));
+  if(r.error&&isNetErr(r.error)){
+    // the request may have got through before the signal dropped: look for it before trying again
+    try{const q=await withTimeout(supabase.from('stages').select('*').eq('created_by',row.created_by).eq('start_lat',row.start_lat).eq('start_lng',row.start_lng).eq('name',row.name).limit(1),8000);if(q&&q.data&&q.data[0])return{data:q.data[0],error:null};}catch(e){}
+  }
+  return r;
+}
 async function saveCourseResult(e){
   let rq=supabase.from('course_results').select('total_time_ms').eq('course_id',e.course_id);if(e.day_no)rq=rq.eq('day_no',e.day_no);const recQ=await rq.order('total_time_ms',{ascending:true}).limit(1);
   if(recQ.error)throw recQ.error;
@@ -12662,6 +12676,37 @@ const toggleToRideC=async c=>{
   if(r&&r.error){setToRideC(o=>{const n={...o};if(had)n[id]=true;else delete n[id];return n;});trFlash("Couldn't save, try again");}
 };
 const toRideCourses=courses.filter(c=>toRideC[String(c.id)]&&!(courseStats[c.id]&&courseStats[c.id].mine!=null));
+const addNewStage=(data,s)=>{const ns={...s,id:data.id,created_by:user.id,built_by:s.builtBy||null,line_coords:s.lineCoords||null};setStages(prev=>prev.some(x=>String(x.id)===String(data.id))?prev:[...prev,ns]);return ns;};
+const saveNewStage=async s=>{
+  const{data,error}=await insertStageRow(stageRow(s,user.id));
+  if(error){
+    if(isNetErr(error)){setPendingStages([...getPendingStages(),{key:Date.now()+"-"+Math.random().toString(36).slice(2,8),row:stageRow(s,user.id),s}]);setSheet(null);alert("No signal, so your stage is saved on your phone. It will upload by itself when you're back online.");return;}
+    alert(error.message);return; // the sheet stays open so nothing you recorded is lost
+  }
+  const ns=addNewStage(data,s);setSheet(null);if(s.privacy!=="private")setPendingShareStage(ns);
+};
+const syncingStages=useRef(false);
+const syncPendingStages=useCallback(async()=>{
+  if(!user||syncingStages.current||navigator.onLine===false)return;
+  const mine=getPendingStages().filter(x=>x&&x.row&&x.row.created_by===user.id);
+  if(!mine.length)return;
+  syncingStages.current=true;
+  try{
+    for(const x of mine){
+      const{data,error}=await insertStageRow(x.row);
+      if(error){if(isNetErr(error))break;continue;}
+      setPendingStages(getPendingStages().filter(y=>y.key!==x.key));
+      addNewStage(data,x.s);
+    }
+  }finally{syncingStages.current=false;}
+},[user&&user.id]);
+useEffect(()=>{
+  syncPendingStages();
+  const f=()=>syncPendingStages();
+  window.addEventListener('online',f);document.addEventListener('visibilitychange',f);
+  const iv=setInterval(f,30000);
+  return()=>{window.removeEventListener('online',f);document.removeEventListener('visibilitychange',f);clearInterval(iv);};
+},[syncPendingStages]);
 const [stageRides,setStageRides]=useState({});
 useEffect(()=>{
   if(!user||!stageIdsKey)return;
@@ -13058,7 +13103,7 @@ user={user}
 onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newName}:s));setSelectedStage(prev=>prev&&prev.id===id?{...prev,name:newName}:prev);}}/></div></>
 )}
 {sheet==="stageBuilder"&&(
-           <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.25)",zIndex:39}} onClick={()=>setSheet(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><NewStageSheet onClose={()=>setSheet(null)} onSave={async s=>{const{data,error}=await supabase.from('stages').insert({name:s.name,note:s.note,privacy:s.privacy,difficulty:s.difficulty,built_by:s.builtBy||null,start_lat:s.start.lat,start_lng:s.start.lng,finish_lat:s.finish.lat,finish_lng:s.finish.lng,created_by:user.id,line_coords:s.lineCoords||null}).select().single();if(error){alert(error.message);setSheet(null);return;}const newStage={...s,id:data.id,created_by:user.id,built_by:s.builtBy||null,line_coords:s.lineCoords||null};setStages(prev=>[...prev,newStage]);setSheet(null);if(s.privacy!=="private")setPendingShareStage(newStage);}}/></div></>
+           <><div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.25)",zIndex:39}} onClick={()=>setSheet(null)}/><div className="slide-up" style={{position:"absolute",bottom:0,left:0,right:0,background:"#fff",borderRadius:"16px 16px 0 0",zIndex:40,maxHeight:"88vh",overflowY:"auto"}}><div style={{display:"flex",justifyContent:"center",padding:"10px 0 4px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div><NewStageSheet onClose={()=>setSheet(null)} onSave={saveNewStage}/></div></>
           )}
         </div>
       )}
