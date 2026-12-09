@@ -2100,13 +2100,14 @@ async function stageElevProfile(stage){
 }
 
 // One row in the "compare with" lists
-function DeltaPickRow({title,time,pos,on,pb,onClick}){
+function DeltaPickRow({title,time,pos,on,pb,est,onClick}){
   const col=on?C.blue:C.text;
   return(
     <button className="tap" onClick={onClick} style={{width:"100%",height:46,flexShrink:0,display:"flex",alignItems:"center",gap:10,padding:"0 12px",marginBottom:6,borderRadius:10,textAlign:"left",scrollSnapAlign:"start",border:`1px solid ${on?C.blue:pb?"#F0CF8F":C.border}`,background:on?"#EFF4FF":pb?"#FFFBF2":"#fff"}}>
       <span style={{flex:1,minWidth:0,fontSize:14,fontWeight:700,color:col,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{title}{pos&&<span style={{fontSize:12,fontWeight:600,color:on?C.blue:C.muted,marginLeft:6}}>{pos}</span>}</span>
       <span style={{fontSize:14,fontWeight:800,color:col}}>{time}</span>
       {pb&&<span style={{fontSize:10,fontWeight:800,color:"#B45309",background:"#FFF1D6",border:"1px solid #F0CF8F",borderRadius:5,padding:"2px 6px",letterSpacing:0.5}}>PB</span>}
+      {est&&<span style={{fontSize:10,fontWeight:800,color:"#92400E",background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:5,padding:"2px 6px",letterSpacing:0.5}}>NOT RANKED</span>}
       {on&&<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="5 12 10 17 19 7"/></svg>}
     </button>
   );
@@ -2343,12 +2344,14 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const myId=user?user.id:null;
   const have=!!(myId&&runs.length>0);
   const latest=have?runs[runs.length-1]:null;
-  const pbRun=have?runs.reduce((m,a)=>a.time_ms<m.time_ms?a:m,runs[0]):null;
+  const rkRuns=runs.filter(a=>a.ranked!==false),pbPool=rkRuns.length?rkRuns:runs; // an estimated run can't be your PB
+  const pbRun=have?pbPool.reduce((m,a)=>a.time_ms<m.time_ms?a:m,pbPool[0]):null;
   const pbIsLatest=have&&latest===pbRun;
   const pool=((all&&all.length?all:lb)||[]).filter(e=>e.user_id!==myId);
   const target=mode==="lb"?(lbSel===null?null:(lbSel===undefined?pool[0]||null:pool.find(e=>e.user_id===lbSel)||null)):null;
   const targetId=target?target.user_id:null;
   const youRun=mode==="lb"?pbRun:latest;
+  const estYou=!!(youRun&&youRun.ranked===false);
   const selRun=mode==="me"&&runSel?runs.find(a=>a.created_at===runSel)||null:null;
   const ownTimes=have?[youRun.time_ms,...(selRun?[selRun.time_ms]:[])]:[];
   const ownKey=ownTimes.join(",");
@@ -2403,8 +2406,8 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const phrase=mode==="lb"?(target?target.name:""):(selRun?(selRun===pbRun?"your PB":`your ${runLabel(selRun)} run`):"");
   const delta=otherTime!==null?otherTime-youTime:null; // + = you're ahead
   const ahead=delta>0,level=delta===0;
-  const color=delta===null?C.blue:level?C.muted:ahead?C.green:C.red;
-  const ringText=delta===null?`${Math.floor(youTime/60000)}:${String(Math.floor((youTime%60000)/1000)).padStart(2,"0")}`:level?"0.00":(ahead?"+":"-")+fmtDelta(delta);
+  const color=estYou&&delta!==null?"#92400E":delta===null?C.blue:level?C.muted:ahead?C.green:C.red;
+  const ringText=estYou&&delta!==null&&!level?"≈"+(Math.abs(delta)/1000).toFixed(1):delta===null?`${Math.floor(youTime/60000)}:${String(Math.floor((youTime%60000)/1000)).padStart(2,"0")}`:level?"0.00":(ahead?"+":"-")+fmtDelta(delta);
   const ringFrac=delta===null||level?0:Math.abs(delta)/otherTime/0.10;
   const sub=mode==="me"
     ?(selRun?(selRun===pbRun?"vs your PB":`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
@@ -2463,7 +2466,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   if(mode==="me"){
     picker=<>
       {!pbIsLatest&&<>{hdr("PERSONAL BEST")}<div style={{marginTop:8}}><DeltaPickRow pb title={`Personal best · ${runLabel(pbRun)}`} time={formatTime(pbRun.time_ms)} on={runSel===pbRun.created_at} onClick={()=>toggleRun(pbRun)}/></div></>}
-      {others.length>0&&<>{hdr("OTHER RUNS · NEWEST FIRST",others.length)}{scrollBox(others.length,others.map(a=><DeltaPickRow key={a.created_at} title={`Your run · ${runLabel(a)}`} time={formatTime(a.time_ms)} on={runSel===a.created_at} onClick={()=>toggleRun(a)}/>))}</>}
+      {others.length>0&&<>{hdr("OTHER RUNS · NEWEST FIRST",others.length)}{scrollBox(others.length,others.map(a=><DeltaPickRow key={a.created_at} est={a.ranked===false} title={`Your run · ${runLabel(a)}`} time={formatTime(a.time_ms)} on={runSel===a.created_at} onClick={()=>toggleRun(a)}/>))}</>}
     </>;
   }else if(pool.length===0){
     picker=<div style={{fontSize:12,color:C.muted,marginTop:14,lineHeight:1.45}}>No other riders have a time on this stage yet.</div>;
@@ -2475,8 +2478,8 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
     :<div style={{fontSize:18,fontWeight:800,color,marginTop:14}}>{level?`Level with ${phrase}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${phrase}`}</div>;
   const onlyRun=mode==="me"&&pbIsLatest&&others.length===0;
   const vsCard=(()=>{
-    const canShare=delta!==null&&mineProf&&theirProf;
-    const youTag=mode==="lb"?"PB":`Latest · ${runLabel(latest)}${pbIsLatest?" · PB":""}`;
+    const canShare=delta!==null&&mineProf&&theirProf&&!estYou;
+    const youTag=mode==="lb"?"PB":`Latest · ${runLabel(latest)}${pbIsLatest?" · PB":""}${estYou&&mode==="me"?" · est.":""}`;
     const otherName=mode==="lb"?(target?target.name:""):(selRun?(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`):"");
     const row=(col,name,tag,time)=>(
       <div style={{display:"flex",alignItems:"center",gap:10,height:34}}>
@@ -2490,7 +2493,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:32,marginBottom:8}}>
           {delta===null
             ?<div style={{fontSize:12,color:C.muted,lineHeight:1.4}}>{onlyRun?"Your only run on this stage so far.":"Tap a time below to compare it. Tap it again to clear."}</div>
-            :<div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4,lineHeight:1,color}}>{level?"Level":<>{fmtDelta(delta)}<span style={{fontSize:13,fontWeight:700,letterSpacing:0,marginLeft:3}}>s {ahead?"ahead":"behind"}</span></>}</div>}
+            :<div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4,lineHeight:1,color}}>{level?"Level":<>{estYou?"≈"+(Math.abs(delta)/1000).toFixed(1):fmtDelta(delta)}<span style={{fontSize:13,fontWeight:700,letterSpacing:0,marginLeft:3}}>s {ahead?"ahead":"behind"}</span></>}</div>}
           {canShare&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}
         </div>
         {row(C.blue,"You",youTag,youTime)}
@@ -2507,7 +2510,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
         <DeltaRing fraction={ringFrac} color={color} text={ringText}/>
         <div style={{flex:1,minWidth:0}}>
           <div style={{fontSize:15,fontWeight:700,color:C.text}}>Time delta</div>
-          <div style={{fontSize:12,color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sub}</div>
+          <div style={{fontSize:12,color:C.muted,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{estYou?"Estimated · "+sub:sub}</div>
         </div>
         <div style={{transform:open?"rotate(180deg)":"none",transition:"transform 0.15s",display:"flex"}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg></div>
       </button>
@@ -3531,6 +3534,7 @@ const [rank,setRank]=useState({total:0,myPos:0});
     const [lbPeriod,setLbPeriod]=useState("all");
     const [lbCat,setLbCat]=useState("all");
 const [myAttempts,setMyAttempts]=useState([]);
+const myRanked=useMemo(()=>myAttempts.filter(a=>a.ranked!==false),[myAttempts]); // estimated runs stay out of PBs, goals and stats
 const [ghostPick,setGhostPick]=useState(false);
 const [goalMs,setGoalMs]=useState(null);
 const runCond=useRunConditions(stage,myAttempts);
@@ -3558,7 +3562,7 @@ const saveDifficulty=async(val)=>{
  
     useEffect(()=>{supabase.from('stage_times').select('time_ms,user_id,created_at,profiles(display_name,avatar_url,category)').eq('stage_id',stage.id).eq('ranked',true).order('time_ms',{ascending:true}).then(({data})=>{if(data){setLbRaw(data);const seen={};const best=data.filter(t=>{const id=t.user_id;if(seen[id])return false;seen[id]=true;return true;});setLb(best.slice(0,10).map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',avatarUrl:t.profiles?.avatar_url||null,time:t.time_ms,date:new Date(t.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),user_id:t.user_id})));setLbAll(best.map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',time:t.time_ms,user_id:t.user_id})));setRank({total:best.length,myPos:user?(best.findIndex(t=>t.user_id===user.id)+1):0});}});},[stage.id,user]);
 
- useEffect(()=>{if(!user)return;supabase.from('stage_times').select('time_ms,created_at').eq('stage_id',stage.id).eq('user_id',user.id).order('created_at',{ascending:true}).then(({data})=>{if(data)setMyAttempts(data);});},[stage.id,user]);
+ useEffect(()=>{if(!user)return;supabase.from('stage_times').select('time_ms,created_at,ranked,off_screen_ms').eq('stage_id',stage.id).eq('user_id',user.id).order('created_at',{ascending:true}).then(({data})=>{if(data)setMyAttempts(data);});},[stage.id,user]);
 const isCreator=!!(user&&stage.created_by&&stage.created_by===user.id);
 const saveName=async()=>{const trimmed=nameVal.trim();if(!trimmed||trimmed===stage.name){setEditingName(false);setNameVal(stage.name);return;}setSavingName(true);const{error}=await supabase.from('stages').update({name:trimmed}).eq('id',stage.id);setSavingName(false);if(error){alert(error.message);return;}onRename&&onRename(stage.id,trimmed);setEditingName(false);};
 const dist=haversine(stage.start,stage.finish);
@@ -3658,18 +3662,18 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
     
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
-            {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myAttempts} onGoal={setGoalMs}/>}
+            {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myRanked} onGoal={setGoalMs}/>}
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
-            <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myAttempts}/>
-<StageConsistencyCard runs={myAttempts} cond={runCond.kinds} stage={stage}/>
+            <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myRanked}/>
+<StageConsistencyCard runs={myRanked} cond={runCond.kinds} stage={stage}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
-<StageImprovementCard myAttempts={myAttempts} stage={stage}/>
+<StageImprovementCard myAttempts={myRanked} stage={stage}/>
 <div style={{padding:"16px 16px 0"}}>
         
                 <button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
-        {ghostPick&&user&&createPortal(<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myAttempts} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>,document.body)}
+        {ghostPick&&user&&createPortal(<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myRanked} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>,document.body)}
         {isCreator&&onDelete&&<button className="tap" onClick={()=>onDelete(stage.id)} style={{width:"100%",background:"none",border:"none",padding:"8px 0 12px",color:C.red,fontSize:13,fontWeight:600}}>Delete stage</button>}
 
                 <button className="tap" style={{width:"100%",height:38,background:"#fff",border:`1px solid ${C.border}`,borderRadius:11,display:"flex",alignItems:"center",justifyContent:"center",gap:7,boxShadow:"0 1px 2px rgba(0,0,0,0.04)",marginTop:8}}>
@@ -8591,6 +8595,7 @@ function ProfileScreen({user,trophyCounts,streak,stages,settings,courseResults,p
 
       <ProfileTrophyCard counts={trophyCounts} onOpen={onOpenTrophies} titles={titles}/>
       {streak&&<StreakCard streak={streak}/>}
+      <AirYearCard user={user}/>
       <div style={{padding:"26px 16px 0"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
           <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Your week</div>
@@ -9607,6 +9612,61 @@ function stageOutcome(base,stageId,timeMs){
 }
 
 const AirIcon=({color=C.blue,size=16})=><svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 20.5h19"/><path d="M3 20.5l7.5-6.5v6.5"/><path d="M12 11.5C14.5 4.5 19.5 4.5 20.5 12"/><path d="M18.2 10.4l2.4 2.1 1.6-2.7"/></svg>;
+const AIR_ASKED_KEY='rivl_airtime_asked';
+function airAsked(){try{return localStorage.getItem(AIR_ASKED_KEY)==='1';}catch(e){return true;}}
+async function airAnswer(yes){   // call straight from the tap: iPhone only shows its motion prompt from a tap
+  try{localStorage.setItem(AIR_ASKED_KEY,'1');}catch(e){}
+  if(!yes)return false;
+  const ok=await requestMotion();
+  if(ok){try{localStorage.setItem('rivl_airtime','1');}catch(e){}}
+  return ok;
+}
+function AirAskSheet({onYes,onNo}){
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:9500,background:"rgba(0,0,0,0.32)",display:"flex",alignItems:"flex-end"}}>
+      <div style={{width:"100%",maxWidth:560,margin:"0 auto",background:"#fff",borderRadius:"24px 24px 0 0",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)",padding:"26px 22px calc(34px + env(safe-area-inset-bottom, 0px))",textAlign:"center"}}>
+        <div style={{width:62,height:62,borderRadius:18,background:"#EFF6FF",border:"1px solid #BFD3F8",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 14px"}}><AirIcon size={30}/></div>
+        <div style={{fontSize:22,fontWeight:800,letterSpacing:-0.3,color:C.text}}>Track your airtime?</div>
+        <div style={{fontSize:14,color:C.muted,lineHeight:1.5,margin:"8px 6px 20px"}}>Rivl uses your phone's motion sensor to spot jumps while you race a stage. Only the airtime numbers are saved with your run.</div>
+        <button className="tap" onClick={onYes} style={{width:"100%",background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text,marginBottom:10}}>Turn on airtime</button>
+        <button className="tap" onClick={onNo} style={{width:"100%",background:"none",border:"none",padding:10,fontSize:14,fontWeight:600,color:C.muted}}>Not now</button>
+        <div style={{fontSize:11.5,color:"#A0A0A0",marginTop:6}}>Your phone will ask once to allow motion access. You can change this in Settings.</div>
+      </div>
+    </div>
+  );
+}
+function AirYearCard({user}){
+  const yr=new Date().getFullYear();
+  const [rows,setRows]=useState(null);
+  const uid=user?user.id:null;
+  useEffect(()=>{
+    if(!uid)return;let off=false;
+    supabase.from('stage_times').select('air_ms,air_jumps,air_max_ms,created_at').eq('user_id',uid).gte('created_at',new Date(yr,0,1).toISOString()).gt('air_jumps',0).limit(5000)
+      .then(({data,error})=>{if(!off)setRows(error||!data?[]:data);});
+    return()=>{off=true;};
+  },[uid,yr]);
+  if(!rows||(rows.length===0&&!airtimeOn()))return null;
+  const mon=Array(12).fill(0);let tot=0,jumps=0,big=0;
+  rows.forEach(r=>{const ms=r.air_ms||0;tot+=ms;jumps+=r.air_jumps||0;if((r.air_max_ms||0)>big)big=r.air_max_ms;mon[new Date(r.created_at).getMonth()]+=ms;});
+  const mx=Math.max(...mon,1),cur=new Date().getMonth();
+  const fmt=ms=>ms<60000?`${(ms/1000).toFixed(1)}s`:ms<3600000?`${Math.floor(ms/60000)}m ${Math.floor((ms%60000)/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+  const stat=(v,l)=><div key={l}><div style={{fontSize:20,fontWeight:800,color:C.text,lineHeight:1.1}}>{v}</div><div style={{fontSize:11,color:C.muted,marginTop:2}}>{l}</div></div>;
+  return(
+    <div style={{padding:"26px 16px 0"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
+        <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Your year</div>
+        <div style={{fontSize:12,color:C.muted}}>{yr}</div>
+      </div>
+      <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:14}}>
+        <div style={{display:"flex",gap:28,marginBottom:16}}>{stat(fmt(tot),"Airtime")}{stat(String(jumps),"Jumps")}{stat(big>0?`${(big/1000).toFixed(1)}s`:"–","Biggest")}</div>
+        <div style={{display:"flex",alignItems:"flex-end",gap:5,height:44}}>
+          {mon.map((ms,i)=><div key={i} style={{flex:1,height:"100%",display:"flex",alignItems:"flex-end"}}><div style={{width:"100%",height:`${Math.max(ms/mx*100,8)}%`,background:i===cur?"#2563EB22":C.mutedL,border:i===cur?`1.5px solid ${C.blue}`:"none",borderRadius:2,minHeight:3,boxSizing:"border-box"}}/></div>)}
+        </div>
+        <div style={{display:"flex",gap:5,marginTop:5}}>{"JFMAMJJASOND".split("").map((l,i)=><div key={i} style={{flex:1,textAlign:"center",fontSize:9,color:C.muted,fontWeight:500}}>{l}</div>)}</div>
+      </div>
+    </div>
+  );
+}
 function AirCard({air}){
   if(!air)return null;
   const fmt=ms=>(ms/1000).toFixed(1)+"s";
@@ -10211,7 +10271,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const [runCount,setRunCount]=useState(savedProgress?savedProgress.runCount:0); // how many full runs completed
   const [gateStatus,setGateStatus]=useState("waiting");
   const [cancelToast,setCancelToast]=useState(false);
-  const [distToGate,setDistToGate]=useState(null); const [armed,setArmed]=useState(false); const [touchLocked,setTouchLocked]=useState(false); const [gpsAcc,setGpsAcc]=useState(null); const timerRef=useRef(null); const finishTimeoutRef=useRef(null);
+  const [airAsk,setAirAsk]=useState(false); const [distToGate,setDistToGate]=useState(null); const [armed,setArmed]=useState(false); const [touchLocked,setTouchLocked]=useState(false); const [gpsAcc,setGpsAcc]=useState(null); const timerRef=useRef(null); const finishTimeoutRef=useRef(null);
   const countRef=useRef(null);
   const gpsRef=useRef(null);
   const startTimeRef=useRef(0);
@@ -10360,6 +10420,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
 useEffect(()=>{if(!armed||phase==="split"||phase==="done"||phase==="modeIntro")setTouchLocked(false);},[armed,phase]);
 const armCheckRef=useRef(false);
 const tryArm=()=>{
+  if(!airtimeOn()&&!airAsked()){setAirAsk(true);return;}
   const go=()=>{unlockGuideAudio();setGateStatus("waiting");setDistToGate(null);setArmed(true);setTouchLocked(true);};
   if(armCheckRef.current)return;
   if(airtimeOn())requestMotion(); // iPhone only allows the motion prompt straight from a tap
@@ -10721,6 +10782,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
 {legView&&legView.stop&&legView.stop.d<=50?<FeedStopNudge stop={legView.stop} stageNo={stageIndex+1} onEaten={()=>{stopDone(legView.stop.i);ateNow();}} onLater={()=>stopDone(legView.stop.i)}/>:eatDue&&<GelReminder stageNo={stageIndex+1} onEaten={ateNow}/>}
 {legView&&legView.stop&&legView.stop.d>50&&<div style={{display:"flex",alignItems:"center",gap:10,width:"100%",maxWidth:360,margin:"-12px 0 24px",border:`1px solid ${C.border}`,borderRadius:14,padding:"11px 12px",textAlign:"left"}}><div style={{width:32,height:32,borderRadius:10,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON size={18}/></div><div><div style={{fontSize:13.5,fontWeight:700,color:C.text}}>Feed stop on the way</div><div style={{fontSize:12.5,color:C.muted}}>{legView.stop.name} · {formatDist(legView.stop.d)} ahead</div></div></div>}
 {!isPractice&&<AddToChallengeBtn list={liveChallenges} ids={addedIds} onToggle={toggleChallenge}/>}
+{airAsk&&<AirAskSheet onYes={()=>{setAirAsk(false);airAnswer(true).then(tryArm);}} onNo={()=>{setAirAsk(false);airAnswer(false);tryArm();}}/>}
 <button className="tap" onClick={tryArm} style={{background:C.blue,border:"none",borderRadius:14,padding:"14px 28px",color:"#fff",fontSize:15,fontWeight:700}}>Arm Start Gate</button>
 </>
 ):(
@@ -12076,10 +12138,10 @@ function WeekStrip({days}){
 // Reads today's runs for this rider, finds each stage's best today and whether it beat their earlier best.
 async function computeDayRecap(user,stages,from){
   const start=from?new Date(from):new Date();if(!from)start.setHours(0,0,0,0);
-  const {data:todays}=await supabase.from('stage_times').select('stage_id,time_ms,created_at').eq('user_id',user.id).gte('created_at',start.toISOString());
+  const {data:todays}=await supabase.from('stage_times').select('stage_id,time_ms,created_at').eq('user_id',user.id).eq('ranked',true).gte('created_at',start.toISOString());
   if(!todays||!todays.length)return null;
   const ids=[...new Set(todays.map(t=>String(t.stage_id)))];
-  const {data:before}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id).lt('created_at',start.toISOString()).in('stage_id',ids);
+  const {data:before}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id).eq('ranked',true).lt('created_at',start.toISOString()).in('stage_id',ids);
   const prevBest={};(before||[]).forEach(t=>{const k=String(t.stage_id);if(prevBest[k]===undefined||t.time_ms<prevBest[k])prevBest[k]=t.time_ms;});
   const rows=[];
   for(const id of ids){
