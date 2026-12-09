@@ -2603,7 +2603,7 @@ function StageProgressCard({stage,user,lb,myAttempts}){
     const top5=(lb||[]).slice(0,5);
     if(top5.length===0){setTopSeries([]);return;}
     const userIds=top5.map(e=>e.user_id);
-    supabase.from('stage_times').select('user_id,time_ms,created_at').eq('stage_id',stage.id).in('user_id',userIds).order('created_at',{ascending:true}).then(({data})=>{
+    supabase.from('stage_times').select('user_id,time_ms,created_at').eq('stage_id',stage.id).eq('ranked',true).in('user_id',userIds).order('created_at',{ascending:true}).then(({data})=>{
       if(!data)return;
       const byUser={};
       data.forEach(t=>{(byUser[t.user_id]=byUser[t.user_id]||[]).push(t);});
@@ -3533,7 +3533,7 @@ const saveDifficulty=async(val)=>{
   if(error)alert(error.message);
 };
  
-    useEffect(()=>{supabase.from('stage_times').select('time_ms,user_id,created_at,profiles(display_name,avatar_url,category)').eq('stage_id',stage.id).order('time_ms',{ascending:true}).then(({data})=>{if(data){setLbRaw(data);const seen={};const best=data.filter(t=>{const id=t.user_id;if(seen[id])return false;seen[id]=true;return true;});setLb(best.slice(0,10).map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',avatarUrl:t.profiles?.avatar_url||null,time:t.time_ms,date:new Date(t.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),user_id:t.user_id})));setLbAll(best.map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',time:t.time_ms,user_id:t.user_id})));setRank({total:best.length,myPos:user?(best.findIndex(t=>t.user_id===user.id)+1):0});}});},[stage.id,user]);
+    useEffect(()=>{supabase.from('stage_times').select('time_ms,user_id,created_at,profiles(display_name,avatar_url,category)').eq('stage_id',stage.id).eq('ranked',true).order('time_ms',{ascending:true}).then(({data})=>{if(data){setLbRaw(data);const seen={};const best=data.filter(t=>{const id=t.user_id;if(seen[id])return false;seen[id]=true;return true;});setLb(best.slice(0,10).map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',avatarUrl:t.profiles?.avatar_url||null,time:t.time_ms,date:new Date(t.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),user_id:t.user_id})));setLbAll(best.map((t,i)=>({pos:i+1,name:t.profiles?.display_name||'Rider',time:t.time_ms,user_id:t.user_id})));setRank({total:best.length,myPos:user?(best.findIndex(t=>t.user_id===user.id)+1):0});}});},[stage.id,user]);
 
  useEffect(()=>{if(!user)return;supabase.from('stage_times').select('time_ms,created_at').eq('stage_id',stage.id).eq('user_id',user.id).order('created_at',{ascending:true}).then(({data})=>{if(data)setMyAttempts(data);});},[stage.id,user]);
 const isCreator=!!(user&&stage.created_by&&stage.created_by===user.id);
@@ -6010,7 +6010,7 @@ function GroupDetailScreen({group,user,onBack,onOpenMap}){
     if(!members||!groupStageIds)return;
     if(groupStageIds.length===0||members.length===0){setTimes([]);return;}
     const memberIds=members.map(m=>m.user_id);
-    supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',groupStageIds).in('user_id',memberIds).then(({data})=>{
+    supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',groupStageIds).in('user_id',memberIds).eq('ranked',true).then(({data})=>{
       setTimes(data||[]);
     });
   },[members,groupStageIds]);
@@ -10528,7 +10528,7 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
   useEffect(()=>{
     let off=false;
     courseStages.forEach(s=>{
-      supabase.from('stage_times').select('time_ms').eq('stage_id',s.id).order('time_ms',{ascending:true}).limit(1).then(({data})=>{
+      supabase.from('stage_times').select('time_ms').eq('stage_id',s.id).eq('ranked',true).order('time_ms',{ascending:true}).limit(1).then(({data})=>{
         if(!off&&data)raceBase.current.stageRecord[s.id]=data[0]?data[0].time_ms:null;
       });
     });
@@ -11438,7 +11438,7 @@ function CoursePage({course,stages,user,onClose,onStart,onOpenStage,onEdit,onDel
     (async()=>{
       const [r1,r2]=await Promise.all([
         supabase.from('course_results').select('id,user_id,total_time_ms,splits,mode,completed_at').eq('course_id',course.id),
-        cs.length?supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',cs.map(s=>s.id)):Promise.resolve({data:[]})
+        cs.length?supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',cs.map(s=>s.id)).eq('ranked',true):Promise.resolve({data:[]})
       ]);
       const rs=r1.data||[],ts=r2.data||[];
       const best={};rs.forEach(r=>{if(best[r.user_id]==null||r.total_time_ms<best[r.user_id])best[r.user_id]=r.total_time_ms;});
@@ -12565,12 +12565,12 @@ useEffect(()=>{
   const {data:{subscription}}=supabase.auth.onAuthStateChange((ev,session)=>{if(ev==="PASSWORD_RECOVERY")setRecovering(true);setUser(session?.user??(ev==="SIGNED_OUT"?null:storedAuthUser()));});
   return()=>subscription.unsubscribe();
 },[]);
-useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.eq.public,created_by.eq.${user.id}`).then(async({data})=>{if(!data)return;const{data:times}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id);const bests={};if(times)times.forEach(t=>{if(!bests[t.stage_id]||t.time_ms<bests[t.stage_id])bests[t.stage_id]=t.time_ms;});setStages(prev=>{const prevCrById={};prev.forEach(s=>{prevCrById[s.id]=s.cr;});return data.map(s=>({id:s.id,name:s.name,note:s.note||'',privacy:s.privacy,difficulty:s.difficulty||'blue',built_by:s.built_by||null,created_by:s.created_by,start:{lat:s.start_lat,lng:s.start_lng},finish:{lat:s.finish_lat,lng:s.finish_lng},line_coords:s.line_coords||null,time:bests[s.id]||null,cr:prevCrById[s.id]||false}));});});},[user,refreshTick]);
+useEffect(()=>{if(!user)return;supabase.from('stages').select('*').or(`privacy.eq.public,created_by.eq.${user.id}`).then(async({data})=>{if(!data)return;const{data:times}=await supabase.from('stage_times').select('stage_id,time_ms').eq('user_id',user.id).eq('ranked',true);const bests={};if(times)times.forEach(t=>{if(!bests[t.stage_id]||t.time_ms<bests[t.stage_id])bests[t.stage_id]=t.time_ms;});setStages(prev=>{const prevCrById={};prev.forEach(s=>{prevCrById[s.id]=s.cr;});return data.map(s=>({id:s.id,name:s.name,note:s.note||'',privacy:s.privacy,difficulty:s.difficulty||'blue',built_by:s.built_by||null,created_by:s.created_by,start:{lat:s.start_lat,lng:s.start_lng},finish:{lat:s.finish_lat,lng:s.finish_lng},line_coords:s.line_coords||null,time:bests[s.id]||null,cr:prevCrById[s.id]||false}));});});},[user,refreshTick]);
     const stageIdsKey=useMemo(()=>stages.map(s=>s.id).join(','),[stages]);
   useEffect(()=>{
     if(!user||!stageIdsKey)return;
     const ids=stageIdsKey.split(',');
-    supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',ids).then(({data})=>{
+    supabase.from('stage_times').select('stage_id,user_id,time_ms').in('stage_id',ids).eq('ranked',true).then(({data})=>{
       if(!data)return;
       const bestByStage={};
       data.forEach(t=>{if(!bestByStage[t.stage_id]||t.time_ms<bestByStage[t.stage_id].time_ms){bestByStage[t.stage_id]={user_id:t.user_id,time_ms:t.time_ms};}});
@@ -12640,7 +12640,7 @@ const rivalStageKey=useMemo(()=>stages.filter(s=>s.time).map(s=>s.id).join(','),
 useEffect(()=>{
   if(!user||!rivalStageKey){setRivals([]);return;}
   const ids=rivalStageKey.split(',');
-  supabase.from('stage_times').select('stage_id,user_id,time_ms,profiles(display_name)').in('stage_id',ids).then(({data})=>{
+  supabase.from('stage_times').select('stage_id,user_id,time_ms,profiles(display_name)').in('stage_id',ids).eq('ranked',true).then(({data})=>{
     if(!data)return;
     const byStage={};
     data.forEach(t=>{
