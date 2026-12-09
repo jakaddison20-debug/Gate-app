@@ -2008,6 +2008,13 @@ function DeltaRing({fraction,color,text,size=54,stroke=5}){
 // ── Run traces (GPS path of your best run, saved to the run_traces table) ─────
 const TRACE_MAX_POINTS=600;
 const PROFILE_N=100;
+const GPS_BLANK_MS=5000; // no GPS fix for this long = a blank stretch (phone left the app, tunnel, etc.)
+function gpsBlankMs(pts){
+  const d=[];for(let i=1;i<pts.length;i++){const v=pts[i][0]-pts[i-1][0];if(v>0)d.push(v);}
+  if(!d.length)return GPS_BLANK_MS;
+  d.sort((a,b)=>a-b);
+  return Math.max(GPS_BLANK_MS,d[Math.floor(d.length/2)]*4);
+}
 function compactTrace(samples){
   let s=(samples||[]).filter((p,i,a)=>i===0||p.t>a[i-1].t);
   if(s.length>TRACE_MAX_POINTS){const step=s.length/TRACE_MAX_POINTS;const out=[];for(let i=0;i<TRACE_MAX_POINTS-1;i++)out.push(s[Math.floor(i*step)]);out.push(s[s.length-1]);s=out;}
@@ -2026,10 +2033,11 @@ function tidyTrace(points){
     skipped=0;kept.push(p);
   }
   if(kept.length<5)return points;
+  const bm=gpsBlankMs(kept),seg=[];let sg=0;kept.forEach((q,i)=>{if(i&&q[0]-kept[i-1][0]>bm)sg++;seg.push(sg);});
   return kept.map((q,i)=>{
-    const a=Math.max(0,i-2),b=Math.min(kept.length-1,i+2);let la=0,ln=0;
-    for(let k=a;k<=b;k++){la+=kept[k][1];ln+=kept[k][2];}
-    return[q[0],la/(b-a+1),ln/(b-a+1)];
+    let la=0,ln=0,c=0;
+    for(let k=Math.max(0,i-2);k<=Math.min(kept.length-1,i+2);k++){if(seg[k]!==seg[i])continue;la+=kept[k][1];ln+=kept[k][2];c++;}
+    return[q[0],la/c,ln/c];
   });
 }
 function traceProfile(points){
@@ -2055,7 +2063,9 @@ function traceProfile(points){
     const dt=times[b]-times[a];
     return dt>0?Math.min(20,((b-a)/N*total)/(dt/1000)):0; // never show more than 45 mph
   });
-  return{total,times,speeds};
+  const bm=gpsBlankMs(points),blanks=[];
+  for(let i=1;i<points.length;i++)if(points[i][0]-points[i-1][0]>bm)blanks.push([cum[i-1]/total,cum[i]/total,points[i][0]-points[i-1][0]]);
+  return{total,times,speeds,blanks};
 }
 function niceCeil(v,steps){
   const raw=(v||1)/steps;const mag=Math.pow(10,Math.floor(Math.log10(raw)));const n=raw/mag;
@@ -2116,6 +2126,15 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   const gap=theirs?mine.times.map((t,k)=>theirs.times[k]-t):null; // ms, + = you're ahead
   const W=320,PL=30,PR=8,PH=54,TH=14,SP=8;
   const x=k=>PL+k/N*(W-PL-PR);
+  // stretches where a run has no GPS: greyed out, and no line is drawn through them
+  const myBl=mine.blanks||[],thBl=theirs&&theirs.blanks?theirs.blanks:[];
+  const inBl=(bl,k)=>bl.some(b=>k/N>b[0]&&k/N<b[1]);
+  const myBlank=k=>inBl(myBl,k),thBlank=k=>inBl(thBl,k),anyBlank=k=>myBlank(k)||thBlank(k);
+  const gapEnd=(()=>{for(let k=N;k>=0;k--)if(!anyBlank(k))return k;return N;})();
+  const lineD=(p,arr,skip)=>{let d="",pen=false;arr.forEach((v,k)=>{if(skip(k)){pen=false;return;}d+=`${pen?"L":"M"}${x(k).toFixed(1)},${p.ys(v).toFixed(1)} `;pen=true;});return d;};
+  const band=p=>(p.key==="speed"||p.key==="terrain"||p.key==="gap")?myBl.concat(thBl).map((b,i)=>{const x0=x(b[0]*N),x1=x(b[1]*N);return<g key={"bl"+i}><rect x={x0} y={p.y0} width={x1-x0} height={PH} fill="#E9E9E6" opacity="0.85"/>{p.key!=="terrain"&&x1-x0>38&&<text x={(x0+x1)/2} y={(p.y0+p.y1)/2+3} textAnchor="middle" style={{fontSize:10,fontWeight:700,fill:C.muted}}>No GPS</text>}</g>;}):null;
+  const blankNote=(bl,who)=>{if(!bl.length)return null;const sec=b=>Math.round(b[2]/1000);const parts=bl.map((b,i)=>(bl.length>1&&i===bl.length-1&&b[1]>0.995?"the last ":"")+sec(b)+"s");return`${who} GPS dropped out for ${bl.reduce((t,b)=>t+sec(b),0)}s of this run`+(bl.length>1?` (${parts.join(", then ")})`:"")+". Those stretches are blank and the time is an estimate.";};
+  const gpsNotes=[blankNote(myBl,"Your"),blankNote(thBl,`${name}'s`)].filter(Boolean);
   const panels=[];
   const sc=niceCeil(Math.max(...mySp,...(thSp||[]),1),3);
   panels.push({key:"speed",title:`SPEED (${spdUnit.toUpperCase()})`,min:0,max:sc.max,ticks:[0,...sc.ticks]});
@@ -2167,14 +2186,15 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
   );
   return(
     <div>
+      {gpsNotes.map((t,i)=><div key={"gn"+i} style={{display:"flex",gap:8,alignItems:"flex-start",marginTop:i?6:10,fontSize:12,color:"#92400E",lineHeight:1.4,background:"#FFFBEB",border:"1px solid #F3E3B0",borderRadius:10,padding:"9px 11px"}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#92400E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,marginTop:1}}><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg><span>{t}</span></div>)}
       <div style={{marginTop:10,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,minHeight:theirs?96:80}}>
         {idx===null?<div style={{fontSize:13,color:C.mutedL,lineHeight:1.5}}>Drag the bar along the track to read your run{theirs?` against ${name}`:""}</div>:<>
           <div style={{fontSize:11,fontWeight:600,color:C.muted,marginBottom:6}}>{Math.round(L*idx/N).toLocaleString()} {distUnit}{g!==null&&<> · gradient <b style={{color:C.text}}>{g>0?"+":""}{Math.round(g)}%</b></>}</div>
           <div style={{display:"flex"}}>
-            {cell(spdUnit.toUpperCase(),mySp[idx].toFixed(1),thSp?thSp[idx].toFixed(1):null)}
-            {cell("WATTS","–",thSp?"–":null)}
-            {cell("BPM","–",thSp?"–":null)}
-            {gap&&cell("GAP S",(gap[idx]>=0?"+":"-")+(Math.abs(gap[idx])/1000).toFixed(2),"")}
+            {anyBlank(idx)?<div style={{display:"flex",alignItems:"center",gap:7,fontSize:13,color:"#92400E",fontWeight:600}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#92400E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0,marginTop:1}}><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>{myBlank(idx)?"No GPS from you here":`No GPS from ${name} here`}{myBlank(idx)&&thSp&&!thBlank(idx)?`. ${name} ${thSp[idx].toFixed(1)} ${spdUnit}`:""}</div>:cell(spdUnit.toUpperCase(),mySp[idx].toFixed(1),thSp?thSp[idx].toFixed(1):null)}
+            {!anyBlank(idx)&&cell("WATTS","–",thSp?"–":null)}
+            {!anyBlank(idx)&&cell("BPM","–",thSp?"–":null)}
+            {gap&&!anyBlank(idx)&&cell("GAP S",(gap[idx]>=0?"+":"-")+(Math.abs(gap[idx])/1000).toFixed(2),"")}
           </div>
         </>}
       </div>
@@ -2187,13 +2207,15 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
             <text x={PL} y={p.y0-5} style={{fontSize:10,fontWeight:600,fill:C.muted,letterSpacing:0.8}}>{p.title}</text>
             {p.sub&&<text x={W-PR} y={p.y0-5} textAnchor="end" style={{fontSize:10,fill:C.muted}}>{p.sub}</text>}
             {p.ticks.map(t=>{const base=t===p.min||(p.key==="gap"&&t===0);return<g key={t}><line x1={PL} x2={W-PR} y1={p.ys(t)} y2={p.ys(t)} stroke={base?"#CFCFCF":"#E6E6E6"} strokeDasharray={base?undefined:"2 3"}/><text x={PL-5} y={p.ys(t)+3} textAnchor="end" style={lbl}>{Math.round(t*10)/10}</text></g>;})}
+            {p.key!=="terrain"&&band(p)}
             {p.key==="speed"&&<>
-              {thSp&&<path d={path(p,thSp)} fill="none" stroke="#1A1A1A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>}
-              <path d={path(p,mySp)} fill="none" stroke={C.blue} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>
+              {thSp&&<path d={lineD(p,thSp,thBlank)} fill="none" stroke="#1A1A1A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>}
+              <path d={lineD(p,mySp,myBlank)} fill="none" stroke={C.blue} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>
             </>}
             {p.key==="terrain"&&<>
               <path d={`${path(p,p.vals)} L${x(N)},${p.y1} L${x(0)},${p.y1} Z`} fill="#C9C8C3"/>
               <path d={path(p,p.vals)} fill="none" stroke="#9A9993" strokeWidth="1.2"/>
+              {band(p)}
             </>}
             {p.nodata&&<>
               {thSp&&<line x1={PL} x2={W-PR} y1={p.y1-6} y2={p.y1-6} stroke="#1A1A1A" strokeWidth="2" strokeDasharray="1 4" strokeLinecap="round" opacity="0.55"/>}
@@ -2201,7 +2223,7 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
               <text x={W-PR} y={p.y0-5} textAnchor="end" style={{fontSize:10,fill:C.muted}}>No data yet</text>
             </>}
             {p.key==="gap"&&(()=>{
-              const z=p.ys(0),col=gap[N]>=0?C.green:C.red,l=path(p,p.vals),area=`${l} L${x(N)},${z} L${x(0)},${z} Z`;
+              const z=p.ys(0),col=gap[gapEnd]>=0?C.green:C.red,l=lineD(p,p.vals,anyBlank),area=(()=>{let d="",st=-1;for(let k=0;k<=N+1;k++){const bad=k>N||anyBlank(k);if(!bad&&st<0)st=k;if(bad&&st>=0){const e=k-1;d+=`M${x(st).toFixed(1)},${z} `;for(let q=st;q<=e;q++)d+=`L${x(q).toFixed(1)},${p.ys(p.vals[q]).toFixed(1)} `;d+=`L${x(e).toFixed(1)},${z} Z `;st=-1;}}return d;})();
               return<>
                 <defs><clipPath id="gapUpClip"><rect x={PL} y={p.y0} width={W-PL-PR} height={Math.max(0,z-p.y0)}/></clipPath><clipPath id="gapDownClip"><rect x={PL} y={z} width={W-PL-PR} height={Math.max(0,p.y1-z)}/></clipPath></defs>
                 <path d={area} fill={`${C.green}30`} clipPath="url(#gapUpClip)"/><path d={area} fill={`${C.red}30`} clipPath="url(#gapDownClip)"/>
@@ -2214,9 +2236,10 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
         {idx!==null&&<>
           <line x1={x(idx)} x2={x(idx)} y1={TH} y2={HY-10} stroke="#1A1A1A" strokeWidth="1.2"/>
           {panels.map(p=>{
-            if(p.key==="speed")return<g key={p.key}>{thSp&&<circle cx={x(idx)} cy={p.ys(thSp[idx])} r="3.3" fill="#1A1A1A" stroke="#fff" strokeWidth="1.2"/>}<circle cx={x(idx)} cy={p.ys(mySp[idx])} r="3.3" fill={C.blue} stroke="#fff" strokeWidth="1.2"/></g>;
+            if(p.key==="speed")return<g key={p.key}>{thSp&&!thBlank(idx)&&<circle cx={x(idx)} cy={p.ys(thSp[idx])} r="3.3" fill="#1A1A1A" stroke="#fff" strokeWidth="1.2"/>}{!myBlank(idx)&&<circle cx={x(idx)} cy={p.ys(mySp[idx])} r="3.3" fill={C.blue} stroke="#fff" strokeWidth="1.2"/>}</g>;
             if(p.nodata)return null;
-            return<circle key={p.key} cx={x(idx)} cy={p.ys(p.vals[idx])} r="3.3" fill={p.key==="gap"?(gap[N]>=0?C.green:C.red):C.muted} stroke="#fff" strokeWidth="1.2"/>;
+            if(p.key==="gap"&&anyBlank(idx))return null;
+            return<circle key={p.key} cx={x(idx)} cy={p.ys(p.vals[idx])} r="3.3" fill={p.key==="gap"?(gap[gapEnd]>=0?C.green:C.red):C.muted} stroke="#fff" strokeWidth="1.2"/>;
           })}
         </>}
         <g style={{cursor:"grab",touchAction:"none"}} opacity={idx===null?0.55:1}>
@@ -2225,7 +2248,7 @@ function RunStackCharts({mine,theirs,name,units,heightUnit,terrain}){
           <g stroke="#fff" strokeWidth="1.4" strokeLinecap="round"><line x1={hx-4} y1={HY-3} x2={hx-4} y2={HY+3}/><line x1={hx} y1={HY-3} x2={hx} y2={HY+3}/><line x1={hx+4} y1={HY-3} x2={hx+4} y2={HY+3}/></g>
         </g>
       </svg>
-      {insight&&<div style={{marginTop:8,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,fontSize:13,color:C.text,lineHeight:1.5}}>{insight}</div>}
+      {insight&&gpsNotes.length===0&&<div style={{marginTop:8,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,fontSize:13,color:C.text,lineHeight:1.5}}>{insight}</div>}
     </div>
   );
 }
