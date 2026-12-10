@@ -9936,6 +9936,31 @@ async function shareRaceImage(d){
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 
+function AirDayCard({splits}){
+  const a=splits.map(s=>s&&s.air&&!s.air.off?s.air:null);
+  if(!a.some(Boolean))return null;
+  const fmt=ms=>(ms/1000).toFixed(1)+"s";
+  const tot=a.reduce((x,r)=>x+(r?r.ms:0),0),n=a.reduce((x,r)=>x+(r?r.n:0),0),big=a.reduce((x,r)=>Math.max(x,r?r.max:0),0),mx=Math.max(...a.map(r=>r?r.ms:0),1);
+  const stat=(v,l)=><div><div style={{fontSize:22,fontWeight:800,color:C.text,lineHeight:1.1}}>{v}</div><div style={{fontSize:11,color:C.muted,marginTop:2}}>{l}</div></div>;
+  return(
+    <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:14,marginTop:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:n?12:8}}><AirIcon/><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Airtime</div></div>
+      {n===0?<div style={{fontSize:14,color:C.muted}}>No air today</div>:<>
+        <div style={{display:"flex",gap:28}}>{stat(fmt(tot),"In the air")}{stat(String(n),n===1?"Jump":"Jumps")}{stat(fmt(big),"Biggest")}</div>
+        <div style={{marginTop:14,borderTop:`1px solid ${C.border}`,paddingTop:10}}>
+          {a.map((r,i)=>(
+            <div key={i} style={{display:"flex",alignItems:"center",gap:8,marginBottom:7}}>
+              <div style={{width:14,fontSize:11,fontWeight:600,color:C.muted}}>{i+1}</div>
+              <div style={{flex:1,height:8,borderRadius:4,background:C.surface,position:"relative"}}><div style={{position:"absolute",left:0,top:0,bottom:0,width:`${r&&r.ms?Math.max(4,r.ms/mx*100):0}%`,borderRadius:4,background:C.blue}}/></div>
+              <div style={{width:34,textAlign:"right",fontSize:12,fontWeight:700,color:r&&r.ms?C.text:C.mutedL,fontVariantNumeric:"tabular-nums"}}>{r&&r.ms?fmt(r.ms):"–"}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{fontSize:11,color:C.muted,marginTop:2}}>Time in the air on each stage</div>
+      </>}
+    </div>
+  );
+}
 function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
   const [tab,setTab]=useState("overall");
   const [res,setRes]=useState(null);
@@ -10058,7 +10083,7 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
                 {out!=null&&<span>Stopped <b style={{color:C.text}}>{durTxt(Math.max(0,out-moving))}</b></span>}
                 {tops.length>0&&<span>Top <b style={{color:C.text}}>{Math.round(Math.max(...tops))} mph</b></span>}
               </div>
-              {lab("Your day")}
+              <AirDayCard splits={splits}/>{lab("Your day")}
               {startTs&&end("#C4C4C4","Set off",hhmm(startTs))}
               {courseStages.map((st,k)=>{const t=tr.find(x=>x.to===k);const sr=res.stages[k];return(
                 <div key={k}>
