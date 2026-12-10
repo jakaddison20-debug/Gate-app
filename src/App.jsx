@@ -9668,11 +9668,23 @@ function WrappedCard({user,stages}){
   const [stats,setStats]=useState(null);
   const [open,setOpen]=useState(false);
   const [nm,setNm]=useState("");
+  const [rv,setRv]=useState(null);
   const uid=user?user.id:null;
   useEffect(()=>{
     if(!uid||!yr)return;let off=false;
     supabase.from('stage_times').select('stage_id,time_ms,created_at,ranked,air_ms,air_jumps,air_max_ms').eq('user_id',uid).gte('created_at',new Date(yr,0,1).toISOString()).lt('created_at',new Date(yr+1,0,1).toISOString()).limit(10000)
       .then(({data,error})=>{if(!off&&!error&&data&&data.length>=5)setStats(wrappedCalc(data,stages||[]));});
+    supabase.rpc("list_challenges").then(async({data,error})=>{
+      if(error||!Array.isArray(data))return;
+      const inYr=data.filter(c=>c.status==="finished"&&new Date(c.finished_at||c.ends_at).getFullYear()===yr);
+      if(!inYr.length)return;
+      const sums={...readRivalCache(uid)};
+      const need=inYr.filter(c=>!sums[c.id]).slice(0,40);
+      const res=await Promise.all(need.map(c=>supabase.rpc("get_challenge_runs",{p_id:c.id}).then(({data:d,error:e})=>(!e&&Array.isArray(d))?[c.id,compactSum(h2hSummarise(d,uid))]:null,()=>null)));
+      res.forEach(x=>{if(x)sums[x[0]]=x[1];});
+      const rs=buildRivals(inYr,sums,uid);
+      if(!off&&rs.length){const r=rs[0];setRv({name:r.name,avatar:r.avatar,w:r.w,l:r.l,d:r.d,close:rivalDeep(r).close});}
+    },()=>{});
     supabase.from('profiles').select('display_name').eq('id',uid).maybeSingle().then(({data})=>{if(!off&&data&&data.display_name)setNm(data.display_name);},()=>{});
     return()=>{off=true;};
   },[uid,yr]);
@@ -9688,15 +9700,16 @@ function WrappedCard({user,stages}){
         </div>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </button>
-      {open&&<WrappedStory stats={stats} yr={yr} name={nm||"Your year"} onClose={()=>setOpen(false)}/>}
+      {open&&<WrappedStory stats={stats} yr={yr} name={nm||"Your year"} rival={rv} onClose={()=>setOpen(false)}/>}
     </div>
   );
 }
-function WrappedStory({stats,yr,name,onClose}){
+function WrappedStory({stats,yr,name,rival,onClose}){
   const slides=["intro","runs"];
   if(stats.fav&&stats.fav.best!=null)slides.push("fav");
   if(stats.pbs>0&&stats.best)slides.push("pb");
   if(stats.air)slides.push("air");
+  if(rival)slides.push("rivals");
   slides.push("final");
   const [i,setI]=useState(0);
   const k=slides[i];
@@ -9748,6 +9761,16 @@ function WrappedStory({stats,yr,name,onClose}){
       <div style={{margin:"12px 0 4px"}}>{big(fmtAir(a.ms))}</div><div style={{marginBottom:10}}>{mid("of airtime")}</div>
       {sub(<>Across {b(`${a.n} ${a.n===1?"jump":"jumps"}`)}.</>)}
       <div style={{display:"flex",gap:10,marginTop:26}}><div style={{flex:1}}>{tile(`${(a.big/1000).toFixed(1)}s`,"Biggest air")}</div>{a.top&&<div style={{flex:1}}>{tile(a.top.name,"Most airtime")}</div>}</div></div>;}
+    if(k==="rivals")return <div>
+      {cap("Your rivals")}<div style={{margin:"12px 0 18px"}}>{mid("Head to head")}</div>
+      <div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,display:"flex",alignItems:"center",gap:14}}>
+        <Avatar size={48} url={rival.avatar}/>
+        <div style={{flex:1,minWidth:0}}><div style={{fontSize:16,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{rival.name}</div><div style={{fontSize:12,color:C.muted}}>Your biggest rival</div></div>
+        <div style={{fontSize:28,fontWeight:800,letterSpacing:-1}}><span style={{color:C.green}}>{rival.w}</span><span style={{color:C.mutedL}}> – </span><span style={{color:C.red}}>{rival.l}</span></div>
+      </div>
+      {rival.d>0&&<div style={{marginTop:10}}>{sub(<>{rival.d} {rival.d===1?"draw":"draws"} too.</>)}</div>}
+      {rival.close&&<div style={{marginTop:22}}>{sub(<>Your closest battle was {b(`${(rival.close.ms/1000).toFixed(2)}s`)} on {rival.close.name}.</>)}</div>}
+    </div>;
     const tiles=[[String(stats.runs),"Runs"],[String(stats.nStages),"Stages"]];
     if(stats.pbs>0)tiles.push([String(stats.pbs),"New PBs"]);
     tiles.push(stats.air?[fmtAir(stats.air.ms),"Airtime"]:[String(stats.nDays),"Days riding"]);
