@@ -8596,6 +8596,7 @@ function ProfileScreen({user,trophyCounts,streak,stages,settings,courseResults,p
 
       <ProfileTrophyCard counts={trophyCounts} onOpen={onOpenTrophies} titles={titles}/>
       {streak&&<StreakCard streak={streak}/>}
+      <WrappedCard user={user} stages={stages}/>
       <AirYearCard user={user}/>
       <div style={{padding:"26px 16px 0"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
@@ -8984,7 +8985,7 @@ function NewStageSheet({onClose,onSave}){
       <div style={{position:"sticky",bottom:74,margin:"0 -16px",background:"#fff",borderTop:`1px solid ${C.border}`,padding:"12px 16px"}}>
         {missing.length>0&&<div style={{textAlign:"center",fontSize:12,color:C.muted,marginBottom:8}}>To create: {missing.join(" and ")}</div>}
         <button className="tap" onClick={()=>canSave&&onSave({id:Date.now(),name:name.trim(),start,finish,privacy,difficulty,builtBy:builtBy.trim(),time:null,cr:false,crHolder:null,crDate:null,lineCoords})}
-          style={{width:"100%",background:canSave?C.orange:C.surface,border:canSave?"none":`1px solid ${C.border}`,borderRadius:12,padding:15,color:canSave?"#fff":C.mutedL,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+          style={{width:"100%",background:canSave?"rgba(37,99,235,0.10)":C.surface,border:canSave?`1.5px solid ${C.blue}`:`1.5px solid ${C.border}`,borderRadius:12,padding:15,color:canSave?C.text:C.mutedL,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
           Create Stage
         </button>
       </div>
@@ -9636,6 +9637,304 @@ function AirAskSheet({onYes,onNo}){
     </div>
   );
 }
+// ── Rivl Wrapped: "Your year" story (shows in December and January) ──
+function wrappedYear(){const d=new Date(),m=d.getMonth();return m===11?d.getFullYear():m===0?d.getFullYear()-1:null;}
+function wrappedCalc(rows,stages){
+  const by={},days={},months=Array(12).fill(0);
+  rows.forEach(r=>{const k=String(r.stage_id);(by[k]=by[k]||[]).push(r);const d=new Date(r.created_at);days[d.toDateString()]=1;months[d.getMonth()]++;});
+  const ids=Object.keys(by),stOf=k=>stages.find(s=>String(s.id)===String(k))||null;
+  let fav=null;ids.forEach(k=>{if(!fav||by[k].length>by[fav].length)fav=k;});
+  let pbs=0,best=null;
+  ids.forEach(k=>{
+    const rk=by[k].filter(r=>r.ranked!==false).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+    if(!rk.length)return;let cur=rk[0].time_ms;
+    for(let i=1;i<rk.length;i++)if(rk[i].time_ms<cur){cur=rk[i].time_ms;pbs++;}
+    const drop=rk[0].time_ms-cur;
+    if(drop>0&&(!best||drop>best.drop))best={k,from:rk[0].time_ms,to:cur,drop};
+  });
+  const fr=fav?by[fav].filter(r=>r.ranked!==false):[];
+  let airMs=0,jumps=0,big=0,airBy={},topAir=null;
+  rows.forEach(r=>{if((r.air_jumps||0)>0){airMs+=r.air_ms||0;jumps+=r.air_jumps;if((r.air_max_ms||0)>big)big=r.air_max_ms;const k=String(r.stage_id);airBy[k]=(airBy[k]||0)+(r.air_ms||0);}});
+  Object.keys(airBy).forEach(k=>{if(!topAir||airBy[k]>airBy[topAir])topAir=k;});
+  return{
+    runs:rows.length,nStages:ids.length,nDays:Object.keys(days).length,months,peak:months.indexOf(Math.max(...months)),
+    fav:fav?{n:by[fav].length,st:stOf(fav),best:fr.length?Math.min(...fr.map(r=>r.time_ms)):null,avg:fr.length?Math.round(fr.reduce((a,r)=>a+r.time_ms,0)/fr.length):null}:null,
+    pbs,best:best?{...best,st:stOf(best.k)}:null,
+    air:jumps>0?{ms:airMs,n:jumps,big,top:topAir?stOf(topAir):null}:null
+  };
+}
+function WrappedCard({user,stages}){
+  const yr=wrappedYear();
+  const [stats,setStats]=useState(null);
+  const [open,setOpen]=useState(false);
+  const [nm,setNm]=useState("");
+  const [rv,setRv]=useState(null);
+  const uid=user?user.id:null;
+  useEffect(()=>{
+    if(!uid||!yr)return;let off=false;
+    supabase.from('stage_times').select('stage_id,time_ms,created_at,ranked,air_ms,air_jumps,air_max_ms').eq('user_id',uid).gte('created_at',new Date(yr,0,1).toISOString()).lt('created_at',new Date(yr+1,0,1).toISOString()).limit(10000)
+      .then(({data,error})=>{if(!off&&!error&&data&&data.length>=5)setStats(wrappedCalc(data,stages||[]));});
+    supabase.rpc("list_challenges").then(async({data,error})=>{
+      if(error||!Array.isArray(data))return;
+      const inYr=data.filter(c=>c.status==="finished"&&new Date(c.finished_at||c.ends_at).getFullYear()===yr);
+      if(!inYr.length)return;
+      const sums={...readRivalCache(uid)};
+      const need=inYr.filter(c=>!sums[c.id]).slice(0,40);
+      const res=await Promise.all(need.map(c=>supabase.rpc("get_challenge_runs",{p_id:c.id}).then(({data:d,error:e})=>(!e&&Array.isArray(d))?[c.id,compactSum(h2hSummarise(d,uid))]:null,()=>null)));
+      res.forEach(x=>{if(x)sums[x[0]]=x[1];});
+      const rs=buildRivals(inYr,sums,uid);
+      if(!off&&rs.length){const r=rs[0];setRv({name:r.name,avatar:r.avatar,w:r.w,l:r.l,d:r.d,close:rivalDeep(r).close});}
+    },()=>{});
+    supabase.from('profiles').select('display_name').eq('id',uid).maybeSingle().then(({data})=>{if(!off&&data&&data.display_name)setNm(data.display_name);},()=>{});
+    return()=>{off=true;};
+  },[uid,yr]);
+  if(!yr||!stats)return null;
+  return(
+    <div style={{padding:"26px 16px 0"}}>
+      <button className="tap" onClick={()=>setOpen(true)} style={{width:"100%",textAlign:"left",border:`1.5px solid ${C.blue}`,background:"rgba(37,99,235,0.10)",borderRadius:14,padding:16,display:"flex",alignItems:"center",gap:12}}>
+        <div style={{width:44,height:44,borderRadius:12,background:"#fff",border:"1px solid #BFD3F8",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon.Lightning size={24} color={C.blue}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.blue,letterSpacing:1.2}}>NEW</div>
+          <div style={{fontSize:16,fontWeight:800,color:C.text}}>Your {yr} on Rivl</div>
+          <div style={{fontSize:12,color:C.muted,marginTop:1}}>See how your year went</div>
+        </div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      {open&&<WrappedStory stats={stats} yr={yr} name={nm||"Your year"} rival={rv} onClose={()=>setOpen(false)}/>}
+    </div>
+  );
+}
+// ── Rivl Wrapped: share cards (story-size images) ──
+const WR_SHARE=["runs","fav","pb","air","rivals","final"];
+async function drawWrappedImage(k,yr,stats,name,rival){
+  const W=1080,H=1920,S=W/390,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif';
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.scale(S,S);ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const tx=(t,x,y,wt,sz,col,ls,al)=>{ctx.font=`${wt} ${sz}px ${F}`;ctx.fillStyle=col;ctx.textAlign=al||'left';sp(ls||0);ctx.fillText(t,x,y);sp(0);ctx.textAlign='left';};
+  const fit=(t,max,wt,sz)=>{ctx.font=`${wt} ${sz}px ${F}`;if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const rich=(parts,x,y,sz)=>{let cx=x;parts.forEach(([t,bd])=>{ctx.font=`${bd?700:400} ${sz}px ${F}`;ctx.fillStyle=bd?C.text:C.muted;ctx.textAlign='left';ctx.fillText(t,cx,y);cx+=ctx.measureText(t).width;});};
+  const bolt=(x,y,s)=>{ctx.save();ctx.translate(x,y);ctx.scale(s/24,s/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();};
+  const cap=(t,y)=>tx(t.toUpperCase(),26,y,700,11,C.blue,1.6);
+  const big=(t,y,sz)=>tx(String(t),26,y,800,sz||72,C.text,-(sz||72)*0.04);
+  const mid=(t,y,x)=>tx(t,x||26,y,800,34,C.text,-1);
+  const tile=(x,y,w,v,l,sz)=>{rrect(ctx,x,y,w,74,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();tx(v,x+14,y+14,800,sz||26,C.text,-0.5);tx(l,x+14,y+14+(sz||26)*1.25+2,600,12,C.muted);};
+  const dcol=st=>st?(DIFFICULTIES.find(x=>x.val===st.difficulty)||DIFFICULTIES[0]).color:C.blue;
+  // header + footer
+  bolt(26,34,22);tx('Rivl',56,36,800,18,C.text,3);tx(String(yr),364,36,600,14,C.muted,0,'right');
+  ctx.font=`400 13px ${F}`;const a='Time your rides at ',b2='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 13px ${F}`;const bw=ctx.measureText(b2).width;
+  const fx=(390-aw-bw)/2;tx(a,fx,652,400,13,C.muted);tx(b2,fx+aw,652,800,13,C.text);
+  const Y=130;
+  if(k==="runs"){
+    const MN=["January","February","March","April","May","June","July","August","September","October","November","December"],ML="JFMAMJJASOND";
+    cap("You rode",Y);big(stats.runs,Y+21);mid(stats.runs===1?"run":"runs",Y+97);
+    rich([["on ",0],[`${stats.nStages} ${stats.nStages===1?"stage":"stages"}`,1],[", across ",0],[`${stats.nDays} ${stats.nDays===1?"day":"days"}`,1],[".",0]],26,Y+144,15);
+    const mx=Math.max(...stats.months,1),by=Y+200,bh=120,bw2=(338-66)/12;
+    stats.months.forEach((m,j)=>{const h=Math.max(m/mx,0.06)*bh,x=26+j*(bw2+6);rrect(ctx,x,by+bh-h,bw2,h,4);ctx.fillStyle=j===stats.peak?C.blue:'rgba(37,99,235,0.2)';ctx.fill();
+      tx(ML[j],x+bw2/2,by+bh+6,j===stats.peak?800:500,10,j===stats.peak?C.blue:C.muted,0,'center');});
+    const pm=stats.months[stats.peak];
+    rich([["Busiest month: ",0],[MN[stats.peak],1],[`, with ${pm} ${pm===1?"run":"runs"}.`,0]],26,by+bh+40,15);
+  }
+  if(k==="fav"){
+    const f=stats.fav,st=f.st;
+    cap("Your most ridden stage",Y);
+    drawDiffDiamond(ctx,26,Y+50,30,dcol(st));
+    mid(fit(st?st.name:"Your stage",290,800,34),Y+32,62);
+    rich([["You rode it ",0],[`${f.n} ${f.n===1?"time":"times"}`,1],[".",0]],26,Y+78,15);
+    const py=Y+112,ph=200;
+    rrect(ctx,26,py,338,ph,20);ctx.fillStyle=C.surface;ctx.fill();
+    const pts0=st&&st.line_coords&&st.line_coords.length>1?st.line_coords:null;
+    if(pts0){
+      let pts=pts0;if(pts.length>400){const step=Math.ceil(pts.length/400);pts=pts.filter((_,i)=>i%step===0||i===pts.length-1);}
+      const kx=Math.cos(pts[0].lat*Math.PI/180),xy=pts.map(q=>[q.lng*kx,-q.lat]);
+      let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;xy.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);});
+      const pad=26,sw=Math.max(x1-x0,1e-9),sh=Math.max(y1-y0,1e-9),sc=Math.min((338-pad*2)/sw,(ph-pad*2)/sh),ox=26+(338-sw*sc)/2,oy=py+(ph-sh*sc)/2,T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc];
+      ctx.strokeStyle=C.blue;ctx.lineWidth=6;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();xy.forEach((q,i)=>{const [u,v]=T(q);i?ctx.lineTo(u,v):ctx.moveTo(u,v);});ctx.stroke();
+      const [sx,sy]=T(xy[0]),[ex,ey]=T(xy[xy.length-1]);
+      ctx.beginPath();ctx.arc(sx,sy,8,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle=C.blue;ctx.stroke();
+      ctx.beginPath();ctx.arc(ex,ey,8,0,Math.PI*2);ctx.fillStyle=C.blue;ctx.fill();
+    }
+    ctx.strokeStyle=C.border;ctx.lineWidth=1;rrect(ctx,26,py,338,ph,20);ctx.stroke();
+    tile(26,py+ph+14,164,formatTime(f.best),"Best time");tile(200,py+ph+14,164,formatTime(f.avg),"Average");
+  }
+  if(k==="pb"){
+    const p=stats.best;
+    cap("Getting faster",Y);big(stats.pbs,Y+21);mid(stats.pbs===1?"new personal best":"new personal bests",Y+97);
+    tx("Your biggest jump forward:",26,Y+148,400,15,C.muted);
+    const cy=Y+184;rrect(ctx,26,cy,338,132,16);ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+    drawDiffDiamond(ctx,40,cy+22,16,dcol(p.st));
+    tx(fit(p.st?p.st.name:"Your stage",290,700,16),62,cy+13,700,16,C.text);
+    tx(formatTime(p.to),40,cy+40,800,34,C.text,-1);
+    ctx.font=`800 34px ${F}`;sp(-1);const tw=ctx.measureText(formatTime(p.to)).width;sp(0);
+    tx(`was ${formatTime(p.from)}`,40+tw+12,cy+57,400,14,C.muted);
+    const gap=h2hDelta(-p.drop);ctx.font=`800 12px ${F}`;const gw=ctx.measureText(gap).width+34;
+    rrect(ctx,40,cy+92,gw,26,13);ctx.fillStyle='rgba(21,128,61,0.15)';ctx.fill();
+    ctx.beginPath();ctx.moveTo(40+10,cy+92+9);ctx.lineTo(40+20,cy+92+9);ctx.lineTo(40+15,cy+92+17);ctx.closePath();ctx.fillStyle=C.green;ctx.fill();
+    tx(gap,40+25,cy+92+6,800,12,C.green);
+  }
+  if(k==="air"||k==="rivals"||k==="final"){
+    const fmtAir=ms=>ms<60000?`${(ms/1000).toFixed(1)}s`:ms<3600000?`${Math.floor(ms/60000)}m ${Math.floor((ms%60000)/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+    const wrap=(parts,x,y,sz,maxw,lh)=>{let cx=x,cy=y;parts.forEach(([t,bd])=>{ctx.font=`${bd?700:400} ${sz}px ${F}`;ctx.fillStyle=bd?C.text:C.muted;(t.match(/\S+\s*|\s+/g)||[]).forEach(w=>{const ww=ctx.measureText(w).width;if(cx+ww>x+maxw+0.5&&cx>x){cx=x;cy+=lh;}ctx.fillText(w,cx,cy);cx+=ww;});});return cy+lh;};
+    if(k==="air"){
+      const a=stats.air;
+      ctx.save();ctx.translate(26,Y-2);ctx.scale(16/24,16/24);ctx.strokeStyle=C.blue;ctx.lineWidth=2.2;ctx.lineCap='round';ctx.lineJoin='round';["M2.5 20.5h19","M3 20.5l7.5-6.5v6.5","M12 11.5C14.5 4.5 19.5 4.5 20.5 12","M18.2 10.4l2.4 2.1 1.6-2.7"].forEach(d=>ctx.stroke(new Path2D(d)));ctx.restore();
+      tx("IN THE AIR",49,Y,700,11,C.blue,1.6);
+      big(fmtAir(a.ms),Y+25);mid("of airtime",Y+101);
+      rich([["Across ",0],[`${a.n} ${a.n===1?"jump":"jumps"}`,1],[".",0]],26,Y+148,15);
+      tile(26,Y+196,164,`${(a.big/1000).toFixed(1)}s`,"Biggest air");
+      if(a.top)tile(200,Y+196,164,fit(a.top.name,136,800,20),"Most airtime",20);
+    }
+    if(k==="rivals"){
+      cap("Your rivals",Y);mid("Head to head",Y+25);
+      const cy=Y+80;rrect(ctx,26,cy,338,76,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+      ctx.beginPath();ctx.arc(40+24,cy+38,24,0,Math.PI*2);ctx.fillStyle=C.surface;ctx.fill();ctx.stroke();
+      tx((rival.name||"?").charAt(0).toUpperCase(),64,cy+26,700,20,C.muted,0,'center');
+      tx(fit(rival.name,160,700,16),102,cy+19,700,16,C.text);tx("Your biggest rival",102,cy+41,400,12,C.muted);
+      ctx.font=`800 28px ${F}`;sp(-1);const lw=ctx.measureText(String(rival.l)).width,dw=ctx.measureText(" – ").width;sp(0);
+      tx(String(rival.l),350,cy+22,800,28,C.red,-1,'right');tx(" – ",350-lw,cy+22,800,28,C.mutedL,-1,'right');tx(String(rival.w),350-lw-dw,cy+22,800,28,C.green,-1,'right');
+      let yy=cy+76+10;
+      if(rival.d>0){rich([[`${rival.d} ${rival.d===1?"draw":"draws"} too.`,0]],26,yy,15);yy+=22;}
+      if(rival.close)wrap([["Your closest battle was ",0],[`${(rival.close.ms/1000).toFixed(2)}s`,1],[" on "+rival.close.name+".",0]],26,yy+22,15,338,22);
+    }
+    if(k==="final"){
+      cap("Your year on the trails",Y);
+      tx(fit(name||"Your year",338,800,40),26,Y+25,800,40,C.text,-1);
+      const tl=[[String(stats.runs),"Runs"],[String(stats.nStages),"Stages"]];
+      if(stats.pbs>0)tl.push([String(stats.pbs),"New PBs"]);
+      tl.push(stats.air?[fmtAir(stats.air.ms),"Airtime"]:[String(stats.nDays),"Days riding"]);
+      tl.forEach(([v,l],j)=>tile(26+(j%2)*174,Y+91+Math.floor(j/2)*84,164,v,l,28));
+      const rows=Math.ceil(tl.length/2),cy=Y+91+rows*84;
+      if(stats.fav&&stats.fav.st){
+        rrect(ctx,26,cy,338,58,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+        drawDiffDiamond(ctx,40,cy+29,20,dcol(stats.fav.st));
+        tx("MOST RIDDEN",72,cy+10,600,11,C.muted);
+        tx(fit(`${stats.fav.st.name} · ${stats.fav.n} ${stats.fav.n===1?"run":"runs"}`,270,700,15),72,cy+27,700,15,C.text);
+      }
+    }
+  }
+  return cv;
+}
+function WrappedShareSheet({k,yr,stats,name,rival,onClose}){
+  const [img,setImg]=useState(null);
+  const [blob,setBlob]=useState(null);
+  useEffect(()=>{let off=false;(async()=>{try{if(document.fonts&&document.fonts.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1200))]);const cv=await drawWrappedImage(k,yr,stats,name,rival);const bl=await new Promise(r=>cv.toBlob(r,'image/png'));if(off)return;setBlob(bl);setImg(cv.toDataURL('image/jpeg',0.7));}catch(e){}})();return()=>{off=true;};},[k]);
+  const save=()=>{if(!blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-'+yr+'-'+k+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
+  const share=async()=>{
+    if(!blob)return;
+    const file=new File([blob],'rivl-'+yr+'-'+k+'.png',{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'My '+yr+' on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+    save();
+  };
+  const btn={flex:1,borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text,opacity:blob?1:0.5};
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:270}}>
+      <div onClick={onClose} style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.35)"}}/>
+      <div style={{position:"absolute",left:0,right:0,bottom:0,background:"#fff",borderRadius:"16px 16px 0 0",padding:"10px 20px calc(env(safe-area-inset-bottom, 0px) + 24px)",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)"}}>
+        <div style={{display:"flex",justifyContent:"center",paddingBottom:10}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div>
+        <div style={{fontSize:18,fontWeight:800,textAlign:"center",marginBottom:12,color:C.text}}>Share this card</div>
+        <div style={{width:200,height:356,margin:"0 auto 16px",borderRadius:14,overflow:"hidden",border:`1px solid ${C.border}`,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",background:C.surface}}>{img&&<img src={img} alt="" style={{width:"100%",height:"100%",display:"block"}}/>}</div>
+        <div style={{display:"flex",gap:10}}>
+          <button className="tap" onClick={save} style={{...btn,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE"}}>Save image</button>
+          <button className="tap" onClick={share} style={{...btn,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`}}>Share</button>
+        </div>
+        <div style={{fontSize:11.5,color:C.muted,textAlign:"center",marginTop:10}}>Story size, ready for Instagram and WhatsApp</div>
+      </div>
+    </div>
+  );
+}
+function WrappedStory({stats,yr,name,rival,onClose}){
+  const slides=["intro","runs"];
+  const [shr,setShr]=useState(null);
+  if(stats.fav&&stats.fav.best!=null)slides.push("fav");
+  if(stats.pbs>0&&stats.best)slides.push("pb");
+  if(stats.air)slides.push("air");
+  if(rival)slides.push("rivals");
+  slides.push("final");
+  const [i,setI]=useState(0);
+  const k=slides[i];
+  const ML="JFMAMJJASOND",MN=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const fmtAir=ms=>ms<60000?`${(ms/1000).toFixed(1)}s`:ms<3600000?`${Math.floor(ms/60000)}m ${Math.floor((ms%60000)/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+  const cap=t=><div style={{fontSize:11,fontWeight:700,color:C.blue,letterSpacing:1.6,textTransform:"uppercase"}}>{t}</div>;
+  const big=(t,sz=72)=><div style={{fontSize:sz,fontWeight:800,letterSpacing:-sz*0.04,lineHeight:1,color:C.text}}>{t}</div>;
+  const mid=t=><div style={{fontSize:34,fontWeight:800,letterSpacing:-1,lineHeight:1.1,color:C.text}}>{t}</div>;
+  const sub=t=><div style={{fontSize:15,color:C.muted,lineHeight:1.45}}>{t}</div>;
+  const b=t=><b style={{color:C.text}}>{t}</b>;
+  const tile=(v,l,sz=26)=><div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,background:"#fff"}}><div style={{fontSize:sz,fontWeight:800,letterSpacing:-0.5,color:C.text}}>{v}</div><div style={{fontSize:12,color:C.muted,fontWeight:600}}>{l}</div></div>;
+  const dcol=st=>st?(DIFFICULTIES.find(x=>x.val===st.difficulty)||DIFFICULTIES[0]).color:C.blue;
+  const mx=Math.max(...stats.months,1);
+  const route=st=>{
+    const pts=st&&st.line_coords&&st.line_coords.length>1?st.line_coords:null;if(!pts)return null;
+    const kx=Math.cos(pts[0].lat*Math.PI/180),xy=pts.map(q=>[q.lng*kx,-q.lat]);
+    let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;xy.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);});
+    const W=300,H=200,pad=26,sw=Math.max(x1-x0,1e-9),sh=Math.max(y1-y0,1e-9),sc=Math.min((W-pad*2)/sw,(H-pad*2)/sh),ox=(W-sw*sc)/2,oy=(H-sh*sc)/2;
+    const T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc],P=xy.map(T);
+    return <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="200"><path d={P.map((p,j)=>(j?"L":"M")+p[0].toFixed(1)+","+p[1].toFixed(1)).join(" ")} stroke={C.blue} strokeWidth="6" fill="none" strokeLinecap="round" strokeLinejoin="round"/><circle cx={P[0][0]} cy={P[0][1]} r="8" fill="#fff" stroke={C.blue} strokeWidth="4"/><circle cx={P[P.length-1][0]} cy={P[P.length-1][1]} r="8" fill={C.blue}/></svg>;
+  };
+  const body=()=>{
+    if(k==="intro")return <div style={{paddingTop:60}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:34}}><Icon.Lightning size={26} color={C.blue}/><span style={{fontSize:22,fontWeight:800,letterSpacing:3,color:C.text}}>Rivl</span></div>
+      {cap("Your year")}<div style={{margin:"8px 0 18px"}}>{big(yr,104)}</div>
+      <div style={{fontSize:17,color:C.muted,lineHeight:1.45}}>Every run, every PB, every rival. Here's how your year on the trails went.</div></div>;
+    if(k==="runs")return <div>
+      {cap("You rode")}<div style={{margin:"8px 0 4px"}}>{big(stats.runs)}</div><div style={{marginBottom:10}}>{mid(stats.runs===1?"run":"runs")}</div>
+      {sub(<>on {b(`${stats.nStages} ${stats.nStages===1?"stage":"stages"}`)}, across {b(`${stats.nDays} ${stats.nDays===1?"day":"days"}`)}.</>)}
+      <div style={{marginTop:34,display:"flex",alignItems:"flex-end",gap:6,height:120}}>{stats.months.map((m,j)=><div key={j} style={{flex:1,height:"100%",display:"flex",alignItems:"flex-end"}}><div style={{width:"100%",height:`${Math.max(m/mx*100,6)}%`,borderRadius:4,background:j===stats.peak?C.blue:"#2563EB33"}}/></div>)}</div>
+      <div style={{display:"flex",gap:6,marginTop:6}}>{ML.split("").map((l,j)=><div key={j} style={{flex:1,textAlign:"center",fontSize:10,fontWeight:j===stats.peak?800:500,color:j===stats.peak?C.blue:C.muted}}>{l}</div>)}</div>
+      <div style={{marginTop:20}}>{sub(<>Busiest month: {b(MN[stats.peak])}, with {stats.months[stats.peak]} {stats.months[stats.peak]===1?"run":"runs"}.</>)}</div></div>;
+    if(k==="fav"){const f=stats.fav;return <div>
+      {cap("Your most ridden stage")}
+      <div style={{display:"flex",alignItems:"center",gap:10,margin:"14px 0 4px"}}><DifficultyDiamond color={dcol(f.st)} size={30}/>{mid(f.st?f.st.name:"Your stage")}</div>
+      {sub(<>You rode it {b(`${f.n} ${f.n===1?"time":"times"}`)}.</>)}
+      {route(f.st)&&<div style={{marginTop:26,borderRadius:20,background:C.surface,border:`1px solid ${C.border}`,overflow:"hidden"}}>{route(f.st)}</div>}
+      <div style={{display:"flex",gap:10,marginTop:14}}><div style={{flex:1}}>{tile(formatTime(f.best),"Best time")}</div><div style={{flex:1}}>{tile(formatTime(f.avg),"Average")}</div></div></div>;}
+    if(k==="pb"){const p=stats.best;return <div>
+      {cap("Getting faster")}<div style={{margin:"8px 0 4px"}}>{big(stats.pbs)}</div><div style={{marginBottom:10}}>{mid(stats.pbs===1?"new personal best":"new personal bests")}</div>
+      {sub("Your biggest jump forward:")}
+      <div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,marginTop:14}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,fontSize:16,fontWeight:700,color:C.text}}><DifficultyDiamond color={dcol(p.st)} size={16}/>{p.st?p.st.name:"Your stage"}</div>
+        <div style={{display:"flex",alignItems:"baseline",gap:12,marginTop:10}}><span style={{fontSize:34,fontWeight:800,letterSpacing:-1,color:C.text}}>{formatTime(p.to)}</span><span style={{fontSize:14,color:C.muted}}>was {formatTime(p.from)}</span></div>
+        <div style={{marginTop:10}}><H2hPill d={-p.drop}/></div>
+      </div></div>;}
+    if(k==="air"){const a=stats.air;return <div>
+      <div style={{display:"flex",alignItems:"center",gap:7}}><AirIcon/>{cap("In the air")}</div>
+      <div style={{margin:"12px 0 4px"}}>{big(fmtAir(a.ms))}</div><div style={{marginBottom:10}}>{mid("of airtime")}</div>
+      {sub(<>Across {b(`${a.n} ${a.n===1?"jump":"jumps"}`)}.</>)}
+      <div style={{display:"flex",gap:10,marginTop:26}}><div style={{flex:1}}>{tile(`${(a.big/1000).toFixed(1)}s`,"Biggest air")}</div>{a.top&&<div style={{flex:1}}>{tile(a.top.name,"Most airtime")}</div>}</div></div>;}
+    if(k==="rivals")return <div>
+      {cap("Your rivals")}<div style={{margin:"12px 0 18px"}}>{mid("Head to head")}</div>
+      <div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,display:"flex",alignItems:"center",gap:14}}>
+        <Avatar size={48} url={rival.avatar}/>
+        <div style={{flex:1,minWidth:0}}><div style={{fontSize:16,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{rival.name}</div><div style={{fontSize:12,color:C.muted}}>Your biggest rival</div></div>
+        <div style={{fontSize:28,fontWeight:800,letterSpacing:-1}}><span style={{color:C.green}}>{rival.w}</span><span style={{color:C.mutedL}}> – </span><span style={{color:C.red}}>{rival.l}</span></div>
+      </div>
+      {rival.d>0&&<div style={{marginTop:10}}>{sub(<>{rival.d} {rival.d===1?"draw":"draws"} too.</>)}</div>}
+      {rival.close&&<div style={{marginTop:22}}>{sub(<>Your closest battle was {b(`${(rival.close.ms/1000).toFixed(2)}s`)} on {rival.close.name}.</>)}</div>}
+    </div>;
+    const tiles=[[String(stats.runs),"Runs"],[String(stats.nStages),"Stages"]];
+    if(stats.pbs>0)tiles.push([String(stats.pbs),"New PBs"]);
+    tiles.push(stats.air?[fmtAir(stats.air.ms),"Airtime"]:[String(stats.nDays),"Days riding"]);
+    return <div style={{paddingTop:6}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}><div style={{display:"flex",alignItems:"center",gap:8}}><Icon.Lightning size={22} color={C.blue}/><span style={{fontSize:18,fontWeight:800,letterSpacing:3,color:C.text}}>Rivl</span></div><span style={{fontSize:14,fontWeight:600,color:C.muted}}>{yr}</span></div>
+      <div style={{marginTop:34}}>{cap("Your year on the trails")}</div>
+      <div style={{fontSize:40,fontWeight:800,letterSpacing:-1,lineHeight:1.1,margin:"8px 0 22px",color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>{tiles.map(([v,l])=><div key={l}>{tile(v,l,30)}</div>)}</div>
+      {stats.fav&&stats.fav.st&&<div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,marginTop:10,display:"flex",alignItems:"center",gap:10}}><DifficultyDiamond color={dcol(stats.fav.st)} size={20}/><div style={{flex:1,minWidth:0}}><div style={{fontSize:11,color:C.muted,fontWeight:600}}>MOST RIDDEN</div><div style={{fontSize:15,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{stats.fav.st.name} · {stats.fav.n} {stats.fav.n===1?"run":"runs"}</div></div></div>}
+      <div style={{textAlign:"center",fontSize:13,color:C.muted,marginTop:22}}>Time your rides at <b style={{color:C.text}}>rivl.uk</b></div></div>;
+  };
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:260,display:"flex",flexDirection:"column"}}>
+      <div style={{position:"absolute",left:14,right:14,top:"calc(env(safe-area-inset-top, 0px) + 14px)",display:"flex",gap:4,zIndex:5}}>{slides.map((_,j)=><div key={j} style={{flex:1,height:3,borderRadius:2,background:j<=i?C.blue:C.border}}/>)}</div>
+      <button className="tap" onClick={onClose} style={{position:"absolute",right:14,top:"calc(env(safe-area-inset-top, 0px) + 26px)",zIndex:6,width:32,height:32,borderRadius:"50%",border:"none",background:C.surface,fontSize:16,lineHeight:1,color:C.text}}>✕</button>
+      <div style={{flex:1,overflowY:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 96px) 26px 100px"}}>{body()}</div>
+      <div onClick={()=>setI(Math.max(0,i-1))} style={{position:"absolute",left:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"35%",zIndex:3}}/>
+      <div onClick={()=>i<slides.length-1?setI(i+1):onClose()} style={{position:"absolute",right:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"65%",zIndex:3}}/>
+      {WR_SHARE.includes(k)&&<div style={{position:"absolute",left:20,right:20,bottom:"calc(env(safe-area-inset-bottom, 0px) + 30px)",zIndex:7}}><button className="tap" onClick={()=>setShr(k)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{k==="final"?"Share your year":"Share this card"}</button></div>}
+      {shr&&<WrappedShareSheet k={shr} yr={yr} stats={stats} name={name} rival={rival} onClose={()=>setShr(null)}/>}
+    </div>
+  );
+}
 function AirYearCard({user}){
   const yr=new Date().getFullYear();
   const [rows,setRows]=useState(null);
@@ -9936,6 +10235,31 @@ async function shareRaceImage(d){
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 
+function AirDayCard({splits}){
+  const a=splits.map(s=>s&&s.air&&!s.air.off?s.air:null);
+  if(!a.some(Boolean))return null;
+  const fmt=ms=>(ms/1000).toFixed(1)+"s";
+  const tot=a.reduce((x,r)=>x+(r?r.ms:0),0),n=a.reduce((x,r)=>x+(r?r.n:0),0),big=a.reduce((x,r)=>Math.max(x,r?r.max:0),0),mx=Math.max(...a.map(r=>r?r.ms:0),1);
+  const stat=(v,l)=><div><div style={{fontSize:22,fontWeight:800,color:C.text,lineHeight:1.1}}>{v}</div><div style={{fontSize:11,color:C.muted,marginTop:2}}>{l}</div></div>;
+  return(
+    <div style={{border:`1px solid ${C.border}`,borderRadius:14,padding:14,marginTop:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:n?12:8}}><AirIcon/><div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Airtime</div></div>
+      {n===0?<div style={{fontSize:14,color:C.muted}}>No air today</div>:<>
+        <div style={{display:"flex",gap:28}}>{stat(fmt(tot),"In the air")}{stat(String(n),n===1?"Jump":"Jumps")}{stat(fmt(big),"Biggest")}</div>
+        <div style={{marginTop:14,borderTop:`1px solid ${C.border}`,paddingTop:10}}>
+          {a.map((r,i)=>(
+            <div key={i} style={{display:"flex",alignItems:"center",gap:8,marginBottom:7}}>
+              <div style={{width:14,fontSize:11,fontWeight:600,color:C.muted}}>{i+1}</div>
+              <div style={{flex:1,height:8,borderRadius:4,background:C.surface,position:"relative"}}><div style={{position:"absolute",left:0,top:0,bottom:0,width:`${r&&r.ms?Math.max(4,r.ms/mx*100):0}%`,borderRadius:4,background:C.blue}}/></div>
+              <div style={{width:34,textAlign:"right",fontSize:12,fontWeight:700,color:r&&r.ms?C.text:C.mutedL,fontVariantNumeric:"tabular-nums"}}>{r&&r.ms?fmt(r.ms):"–"}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{fontSize:11,color:C.muted,marginTop:2}}>Time in the air on each stage</div>
+      </>}
+    </div>
+  );
+}
 function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallenges,addedRuns,onDone}){
   const [tab,setTab]=useState("overall");
   const [res,setRes]=useState(null);
@@ -10058,7 +10382,7 @@ function CourseResults({course,courseStages,splits,user,day,savedCid,liveChallen
                 {out!=null&&<span>Stopped <b style={{color:C.text}}>{durTxt(Math.max(0,out-moving))}</b></span>}
                 {tops.length>0&&<span>Top <b style={{color:C.text}}>{Math.round(Math.max(...tops))} mph</b></span>}
               </div>
-              {lab("Your day")}
+              <AirDayCard splits={splits}/>{lab("Your day")}
               {startTs&&end("#C4C4C4","Set off",hhmm(startTs))}
               {courseStages.map((st,k)=>{const t=tr.find(x=>x.to===k);const sr=res.stages[k];return(
                 <div key={k}>
