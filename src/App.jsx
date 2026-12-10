@@ -8596,6 +8596,7 @@ function ProfileScreen({user,trophyCounts,streak,stages,settings,courseResults,p
 
       <ProfileTrophyCard counts={trophyCounts} onOpen={onOpenTrophies} titles={titles}/>
       {streak&&<StreakCard streak={streak}/>}
+      <WrappedCard user={user} stages={stages}/>
       <AirYearCard user={user}/>
       <div style={{padding:"26px 16px 0"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:8}}>
@@ -9633,6 +9634,138 @@ function AirAskSheet({onYes,onNo}){
         <button className="tap" onClick={onNo} style={{width:"100%",background:"none",border:"none",padding:10,fontSize:14,fontWeight:600,color:C.muted}}>Not now</button>
         <div style={{fontSize:11.5,color:"#A0A0A0",marginTop:6}}>Your phone will ask once to allow motion access. You can change this in Settings.</div>
       </div>
+    </div>
+  );
+}
+// ── Rivl Wrapped: "Your year" story (shows in December and January) ──
+function wrappedYear(){const d=new Date(),m=d.getMonth();return m===11?d.getFullYear():m===0?d.getFullYear()-1:null;}
+function wrappedCalc(rows,stages){
+  const by={},days={},months=Array(12).fill(0);
+  rows.forEach(r=>{const k=String(r.stage_id);(by[k]=by[k]||[]).push(r);const d=new Date(r.created_at);days[d.toDateString()]=1;months[d.getMonth()]++;});
+  const ids=Object.keys(by),stOf=k=>stages.find(s=>String(s.id)===String(k))||null;
+  let fav=null;ids.forEach(k=>{if(!fav||by[k].length>by[fav].length)fav=k;});
+  let pbs=0,best=null;
+  ids.forEach(k=>{
+    const rk=by[k].filter(r=>r.ranked!==false).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+    if(!rk.length)return;let cur=rk[0].time_ms;
+    for(let i=1;i<rk.length;i++)if(rk[i].time_ms<cur){cur=rk[i].time_ms;pbs++;}
+    const drop=rk[0].time_ms-cur;
+    if(drop>0&&(!best||drop>best.drop))best={k,from:rk[0].time_ms,to:cur,drop};
+  });
+  const fr=fav?by[fav].filter(r=>r.ranked!==false):[];
+  let airMs=0,jumps=0,big=0,airBy={},topAir=null;
+  rows.forEach(r=>{if((r.air_jumps||0)>0){airMs+=r.air_ms||0;jumps+=r.air_jumps;if((r.air_max_ms||0)>big)big=r.air_max_ms;const k=String(r.stage_id);airBy[k]=(airBy[k]||0)+(r.air_ms||0);}});
+  Object.keys(airBy).forEach(k=>{if(!topAir||airBy[k]>airBy[topAir])topAir=k;});
+  return{
+    runs:rows.length,nStages:ids.length,nDays:Object.keys(days).length,months,peak:months.indexOf(Math.max(...months)),
+    fav:fav?{n:by[fav].length,st:stOf(fav),best:fr.length?Math.min(...fr.map(r=>r.time_ms)):null,avg:fr.length?Math.round(fr.reduce((a,r)=>a+r.time_ms,0)/fr.length):null}:null,
+    pbs,best:best?{...best,st:stOf(best.k)}:null,
+    air:jumps>0?{ms:airMs,n:jumps,big,top:topAir?stOf(topAir):null}:null
+  };
+}
+function WrappedCard({user,stages}){
+  const yr=wrappedYear();
+  const [stats,setStats]=useState(null);
+  const [open,setOpen]=useState(false);
+  const [nm,setNm]=useState("");
+  const uid=user?user.id:null;
+  useEffect(()=>{
+    if(!uid||!yr)return;let off=false;
+    supabase.from('stage_times').select('stage_id,time_ms,created_at,ranked,air_ms,air_jumps,air_max_ms').eq('user_id',uid).gte('created_at',new Date(yr,0,1).toISOString()).lt('created_at',new Date(yr+1,0,1).toISOString()).limit(10000)
+      .then(({data,error})=>{if(!off&&!error&&data&&data.length>=5)setStats(wrappedCalc(data,stages||[]));});
+    supabase.from('profiles').select('display_name').eq('id',uid).maybeSingle().then(({data})=>{if(!off&&data&&data.display_name)setNm(data.display_name);},()=>{});
+    return()=>{off=true;};
+  },[uid,yr]);
+  if(!yr||!stats)return null;
+  return(
+    <div style={{padding:"26px 16px 0"}}>
+      <button className="tap" onClick={()=>setOpen(true)} style={{width:"100%",textAlign:"left",border:`1.5px solid ${C.blue}`,background:"rgba(37,99,235,0.10)",borderRadius:14,padding:16,display:"flex",alignItems:"center",gap:12}}>
+        <div style={{width:44,height:44,borderRadius:12,background:"#fff",border:"1px solid #BFD3F8",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon.Lightning size={24} color={C.blue}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.blue,letterSpacing:1.2}}>NEW</div>
+          <div style={{fontSize:16,fontWeight:800,color:C.text}}>Your {yr} on Rivl</div>
+          <div style={{fontSize:12,color:C.muted,marginTop:1}}>See how your year went</div>
+        </div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      {open&&<WrappedStory stats={stats} yr={yr} name={nm||"Your year"} onClose={()=>setOpen(false)}/>}
+    </div>
+  );
+}
+function WrappedStory({stats,yr,name,onClose}){
+  const slides=["intro","runs"];
+  if(stats.fav&&stats.fav.best!=null)slides.push("fav");
+  if(stats.pbs>0&&stats.best)slides.push("pb");
+  if(stats.air)slides.push("air");
+  slides.push("final");
+  const [i,setI]=useState(0);
+  const k=slides[i];
+  const ML="JFMAMJJASOND",MN=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const fmtAir=ms=>ms<60000?`${(ms/1000).toFixed(1)}s`:ms<3600000?`${Math.floor(ms/60000)}m ${Math.floor((ms%60000)/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+  const cap=t=><div style={{fontSize:11,fontWeight:700,color:C.blue,letterSpacing:1.6,textTransform:"uppercase"}}>{t}</div>;
+  const big=(t,sz=72)=><div style={{fontSize:sz,fontWeight:800,letterSpacing:-sz*0.04,lineHeight:1,color:C.text}}>{t}</div>;
+  const mid=t=><div style={{fontSize:34,fontWeight:800,letterSpacing:-1,lineHeight:1.1,color:C.text}}>{t}</div>;
+  const sub=t=><div style={{fontSize:15,color:C.muted,lineHeight:1.45}}>{t}</div>;
+  const b=t=><b style={{color:C.text}}>{t}</b>;
+  const tile=(v,l,sz=26)=><div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,background:"#fff"}}><div style={{fontSize:sz,fontWeight:800,letterSpacing:-0.5,color:C.text}}>{v}</div><div style={{fontSize:12,color:C.muted,fontWeight:600}}>{l}</div></div>;
+  const dcol=st=>st?(DIFFICULTIES.find(x=>x.val===st.difficulty)||DIFFICULTIES[0]).color:C.blue;
+  const mx=Math.max(...stats.months,1);
+  const route=st=>{
+    const pts=st&&st.line_coords&&st.line_coords.length>1?st.line_coords:null;if(!pts)return null;
+    const kx=Math.cos(pts[0].lat*Math.PI/180),xy=pts.map(q=>[q.lng*kx,-q.lat]);
+    let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;xy.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);});
+    const W=300,H=200,pad=26,sw=Math.max(x1-x0,1e-9),sh=Math.max(y1-y0,1e-9),sc=Math.min((W-pad*2)/sw,(H-pad*2)/sh),ox=(W-sw*sc)/2,oy=(H-sh*sc)/2;
+    const T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc],P=xy.map(T);
+    return <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="200"><path d={P.map((p,j)=>(j?"L":"M")+p[0].toFixed(1)+","+p[1].toFixed(1)).join(" ")} stroke={C.blue} strokeWidth="6" fill="none" strokeLinecap="round" strokeLinejoin="round"/><circle cx={P[0][0]} cy={P[0][1]} r="8" fill="#fff" stroke={C.blue} strokeWidth="4"/><circle cx={P[P.length-1][0]} cy={P[P.length-1][1]} r="8" fill={C.blue}/></svg>;
+  };
+  const body=()=>{
+    if(k==="intro")return <div style={{paddingTop:60}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:34}}><Icon.Lightning size={26} color={C.blue}/><span style={{fontSize:22,fontWeight:800,letterSpacing:3,color:C.text}}>Rivl</span></div>
+      {cap("Your year")}<div style={{margin:"8px 0 18px"}}>{big(yr,104)}</div>
+      <div style={{fontSize:17,color:C.muted,lineHeight:1.45}}>Every run, every PB, every rival. Here's how your year on the trails went.</div></div>;
+    if(k==="runs")return <div>
+      {cap("You rode")}<div style={{margin:"8px 0 4px"}}>{big(stats.runs)}</div><div style={{marginBottom:10}}>{mid(stats.runs===1?"run":"runs")}</div>
+      {sub(<>on {b(`${stats.nStages} ${stats.nStages===1?"stage":"stages"}`)}, across {b(`${stats.nDays} ${stats.nDays===1?"day":"days"}`)}.</>)}
+      <div style={{marginTop:34,display:"flex",alignItems:"flex-end",gap:6,height:120}}>{stats.months.map((m,j)=><div key={j} style={{flex:1,height:"100%",display:"flex",alignItems:"flex-end"}}><div style={{width:"100%",height:`${Math.max(m/mx*100,6)}%`,borderRadius:4,background:j===stats.peak?C.blue:"#2563EB33"}}/></div>)}</div>
+      <div style={{display:"flex",gap:6,marginTop:6}}>{ML.split("").map((l,j)=><div key={j} style={{flex:1,textAlign:"center",fontSize:10,fontWeight:j===stats.peak?800:500,color:j===stats.peak?C.blue:C.muted}}>{l}</div>)}</div>
+      <div style={{marginTop:20}}>{sub(<>Busiest month: {b(MN[stats.peak])}, with {stats.months[stats.peak]} {stats.months[stats.peak]===1?"run":"runs"}.</>)}</div></div>;
+    if(k==="fav"){const f=stats.fav;return <div>
+      {cap("Your most ridden stage")}
+      <div style={{display:"flex",alignItems:"center",gap:10,margin:"14px 0 4px"}}><DifficultyDiamond color={dcol(f.st)} size={30}/>{mid(f.st?f.st.name:"Your stage")}</div>
+      {sub(<>You rode it {b(`${f.n} ${f.n===1?"time":"times"}`)}.</>)}
+      {route(f.st)&&<div style={{marginTop:26,borderRadius:20,background:C.surface,border:`1px solid ${C.border}`,overflow:"hidden"}}>{route(f.st)}</div>}
+      <div style={{display:"flex",gap:10,marginTop:14}}><div style={{flex:1}}>{tile(formatTime(f.best),"Best time")}</div><div style={{flex:1}}>{tile(formatTime(f.avg),"Average")}</div></div></div>;}
+    if(k==="pb"){const p=stats.best;return <div>
+      {cap("Getting faster")}<div style={{margin:"8px 0 4px"}}>{big(stats.pbs)}</div><div style={{marginBottom:10}}>{mid(stats.pbs===1?"new personal best":"new personal bests")}</div>
+      {sub("Your biggest jump forward:")}
+      <div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,marginTop:14}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,fontSize:16,fontWeight:700,color:C.text}}><DifficultyDiamond color={dcol(p.st)} size={16}/>{p.st?p.st.name:"Your stage"}</div>
+        <div style={{display:"flex",alignItems:"baseline",gap:12,marginTop:10}}><span style={{fontSize:34,fontWeight:800,letterSpacing:-1,color:C.text}}>{formatTime(p.to)}</span><span style={{fontSize:14,color:C.muted}}>was {formatTime(p.from)}</span></div>
+        <div style={{marginTop:10}}><H2hPill d={-p.drop}/></div>
+      </div></div>;}
+    if(k==="air"){const a=stats.air;return <div>
+      <div style={{display:"flex",alignItems:"center",gap:7}}><AirIcon/>{cap("In the air")}</div>
+      <div style={{margin:"12px 0 4px"}}>{big(fmtAir(a.ms))}</div><div style={{marginBottom:10}}>{mid("of airtime")}</div>
+      {sub(<>Across {b(`${a.n} ${a.n===1?"jump":"jumps"}`)}.</>)}
+      <div style={{display:"flex",gap:10,marginTop:26}}><div style={{flex:1}}>{tile(`${(a.big/1000).toFixed(1)}s`,"Biggest air")}</div>{a.top&&<div style={{flex:1}}>{tile(a.top.name,"Most airtime")}</div>}</div></div>;}
+    const tiles=[[String(stats.runs),"Runs"],[String(stats.nStages),"Stages"]];
+    if(stats.pbs>0)tiles.push([String(stats.pbs),"New PBs"]);
+    tiles.push(stats.air?[fmtAir(stats.air.ms),"Airtime"]:[String(stats.nDays),"Days riding"]);
+    return <div style={{paddingTop:6}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}><div style={{display:"flex",alignItems:"center",gap:8}}><Icon.Lightning size={22} color={C.blue}/><span style={{fontSize:18,fontWeight:800,letterSpacing:3,color:C.text}}>Rivl</span></div><span style={{fontSize:14,fontWeight:600,color:C.muted}}>{yr}</span></div>
+      <div style={{marginTop:34}}>{cap("Your year on the trails")}</div>
+      <div style={{fontSize:40,fontWeight:800,letterSpacing:-1,lineHeight:1.1,margin:"8px 0 22px",color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>{tiles.map(([v,l])=><div key={l}>{tile(v,l,30)}</div>)}</div>
+      {stats.fav&&stats.fav.st&&<div style={{border:`1px solid ${C.border}`,borderRadius:16,padding:14,marginTop:10,display:"flex",alignItems:"center",gap:10}}><DifficultyDiamond color={dcol(stats.fav.st)} size={20}/><div style={{flex:1,minWidth:0}}><div style={{fontSize:11,color:C.muted,fontWeight:600}}>MOST RIDDEN</div><div style={{fontSize:15,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{stats.fav.st.name} · {stats.fav.n} {stats.fav.n===1?"run":"runs"}</div></div></div>}
+      <div style={{textAlign:"center",fontSize:13,color:C.muted,marginTop:22}}>Time your rides at <b style={{color:C.text}}>rivl.uk</b></div></div>;
+  };
+  return(
+    <div style={{position:"fixed",inset:0,background:"#fff",zIndex:260,display:"flex",flexDirection:"column"}}>
+      <div style={{position:"absolute",left:14,right:14,top:"calc(env(safe-area-inset-top, 0px) + 14px)",display:"flex",gap:4,zIndex:5}}>{slides.map((_,j)=><div key={j} style={{flex:1,height:3,borderRadius:2,background:j<=i?C.blue:C.border}}/>)}</div>
+      <button className="tap" onClick={onClose} style={{position:"absolute",right:14,top:"calc(env(safe-area-inset-top, 0px) + 26px)",zIndex:6,width:32,height:32,borderRadius:"50%",border:"none",background:C.surface,fontSize:16,lineHeight:1,color:C.text}}>✕</button>
+      <div style={{flex:1,overflowY:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 96px) 26px 40px"}}>{body()}</div>
+      <div onClick={()=>setI(Math.max(0,i-1))} style={{position:"absolute",left:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"35%",zIndex:3}}/>
+      <div onClick={()=>i<slides.length-1?setI(i+1):onClose()} style={{position:"absolute",right:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"65%",zIndex:3}}/>
     </div>
   );
 }
