@@ -9704,8 +9704,109 @@ function WrappedCard({user,stages}){
     </div>
   );
 }
+// ── Rivl Wrapped: share cards (story-size images) ──
+const WR_SHARE=["runs","fav","pb"];
+async function drawWrappedImage(k,yr,stats){
+  const W=1080,H=1920,S=W/390,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif';
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);
+  ctx.scale(S,S);ctx.textBaseline='top';
+  const sp=v=>{if('letterSpacing' in ctx)ctx.letterSpacing=v+'px';};
+  const tx=(t,x,y,wt,sz,col,ls,al)=>{ctx.font=`${wt} ${sz}px ${F}`;ctx.fillStyle=col;ctx.textAlign=al||'left';sp(ls||0);ctx.fillText(t,x,y);sp(0);ctx.textAlign='left';};
+  const fit=(t,max,wt,sz)=>{ctx.font=`${wt} ${sz}px ${F}`;if(ctx.measureText(t).width<=max)return t;while(t.length>1&&ctx.measureText(t+'…').width>max)t=t.slice(0,-1);return t+'…';};
+  const rich=(parts,x,y,sz)=>{let cx=x;parts.forEach(([t,bd])=>{ctx.font=`${bd?700:400} ${sz}px ${F}`;ctx.fillStyle=bd?C.text:C.muted;ctx.textAlign='left';ctx.fillText(t,cx,y);cx+=ctx.measureText(t).width;});};
+  const bolt=(x,y,s)=>{ctx.save();ctx.translate(x,y);ctx.scale(s/24,s/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();};
+  const cap=(t,y)=>tx(t.toUpperCase(),26,y,700,11,C.blue,1.6);
+  const big=(t,y,sz)=>tx(String(t),26,y,800,sz||72,C.text,-(sz||72)*0.04);
+  const mid=(t,y,x)=>tx(t,x||26,y,800,34,C.text,-1);
+  const tile=(x,y,w,v,l,sz)=>{rrect(ctx,x,y,w,74,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();tx(v,x+14,y+14,800,sz||26,C.text,-0.5);tx(l,x+14,y+14+(sz||26)*1.25+2,600,12,C.muted);};
+  const dcol=st=>st?(DIFFICULTIES.find(x=>x.val===st.difficulty)||DIFFICULTIES[0]).color:C.blue;
+  // header + footer
+  bolt(26,34,22);tx('Rivl',56,36,800,18,C.text,3);tx(String(yr),364,36,600,14,C.muted,0,'right');
+  ctx.font=`400 13px ${F}`;const a='Time your rides at ',b2='rivl.uk';const aw=ctx.measureText(a).width;ctx.font=`800 13px ${F}`;const bw=ctx.measureText(b2).width;
+  const fx=(390-aw-bw)/2;tx(a,fx,652,400,13,C.muted);tx(b2,fx+aw,652,800,13,C.text);
+  const Y=130;
+  if(k==="runs"){
+    const MN=["January","February","March","April","May","June","July","August","September","October","November","December"],ML="JFMAMJJASOND";
+    cap("You rode",Y);big(stats.runs,Y+21);mid(stats.runs===1?"run":"runs",Y+97);
+    rich([["on ",0],[`${stats.nStages} ${stats.nStages===1?"stage":"stages"}`,1],[", across ",0],[`${stats.nDays} ${stats.nDays===1?"day":"days"}`,1],[".",0]],26,Y+144,15);
+    const mx=Math.max(...stats.months,1),by=Y+200,bh=120,bw2=(338-66)/12;
+    stats.months.forEach((m,j)=>{const h=Math.max(m/mx,0.06)*bh,x=26+j*(bw2+6);rrect(ctx,x,by+bh-h,bw2,h,4);ctx.fillStyle=j===stats.peak?C.blue:'rgba(37,99,235,0.2)';ctx.fill();
+      tx(ML[j],x+bw2/2,by+bh+6,j===stats.peak?800:500,10,j===stats.peak?C.blue:C.muted,0,'center');});
+    const pm=stats.months[stats.peak];
+    rich([["Busiest month: ",0],[MN[stats.peak],1],[`, with ${pm} ${pm===1?"run":"runs"}.`,0]],26,by+bh+40,15);
+  }
+  if(k==="fav"){
+    const f=stats.fav,st=f.st;
+    cap("Your most ridden stage",Y);
+    drawDiffDiamond(ctx,26,Y+50,30,dcol(st));
+    mid(fit(st?st.name:"Your stage",290,800,34),Y+32,62);
+    rich([["You rode it ",0],[`${f.n} ${f.n===1?"time":"times"}`,1],[".",0]],26,Y+78,15);
+    const py=Y+112,ph=200;
+    rrect(ctx,26,py,338,ph,20);ctx.fillStyle=C.surface;ctx.fill();
+    const pts0=st&&st.line_coords&&st.line_coords.length>1?st.line_coords:null;
+    if(pts0){
+      let pts=pts0;if(pts.length>400){const step=Math.ceil(pts.length/400);pts=pts.filter((_,i)=>i%step===0||i===pts.length-1);}
+      const kx=Math.cos(pts[0].lat*Math.PI/180),xy=pts.map(q=>[q.lng*kx,-q.lat]);
+      let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;xy.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);});
+      const pad=26,sw=Math.max(x1-x0,1e-9),sh=Math.max(y1-y0,1e-9),sc=Math.min((338-pad*2)/sw,(ph-pad*2)/sh),ox=26+(338-sw*sc)/2,oy=py+(ph-sh*sc)/2,T=([x,y])=>[ox+(x-x0)*sc,oy+(y-y0)*sc];
+      ctx.strokeStyle=C.blue;ctx.lineWidth=6;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();xy.forEach((q,i)=>{const [u,v]=T(q);i?ctx.lineTo(u,v):ctx.moveTo(u,v);});ctx.stroke();
+      const [sx,sy]=T(xy[0]),[ex,ey]=T(xy[xy.length-1]);
+      ctx.beginPath();ctx.arc(sx,sy,8,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle=C.blue;ctx.stroke();
+      ctx.beginPath();ctx.arc(ex,ey,8,0,Math.PI*2);ctx.fillStyle=C.blue;ctx.fill();
+    }
+    ctx.strokeStyle=C.border;ctx.lineWidth=1;rrect(ctx,26,py,338,ph,20);ctx.stroke();
+    tile(26,py+ph+14,164,formatTime(f.best),"Best time");tile(200,py+ph+14,164,formatTime(f.avg),"Average");
+  }
+  if(k==="pb"){
+    const p=stats.best;
+    cap("Getting faster",Y);big(stats.pbs,Y+21);mid(stats.pbs===1?"new personal best":"new personal bests",Y+97);
+    tx("Your biggest jump forward:",26,Y+148,400,15,C.muted);
+    const cy=Y+184;rrect(ctx,26,cy,338,132,16);ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+    drawDiffDiamond(ctx,40,cy+22,16,dcol(p.st));
+    tx(fit(p.st?p.st.name:"Your stage",290,700,16),62,cy+13,700,16,C.text);
+    tx(formatTime(p.to),40,cy+40,800,34,C.text,-1);
+    ctx.font=`800 34px ${F}`;sp(-1);const tw=ctx.measureText(formatTime(p.to)).width;sp(0);
+    tx(`was ${formatTime(p.from)}`,40+tw+12,cy+57,400,14,C.muted);
+    const gap=h2hDelta(-p.drop);ctx.font=`800 12px ${F}`;const gw=ctx.measureText(gap).width+34;
+    rrect(ctx,40,cy+92,gw,26,13);ctx.fillStyle='rgba(21,128,61,0.15)';ctx.fill();
+    ctx.beginPath();ctx.moveTo(40+10,cy+92+9);ctx.lineTo(40+20,cy+92+9);ctx.lineTo(40+15,cy+92+17);ctx.closePath();ctx.fillStyle=C.green;ctx.fill();
+    tx(gap,40+25,cy+92+6,800,12,C.green);
+  }
+  return cv;
+}
+function WrappedShareSheet({k,yr,stats,onClose}){
+  const [img,setImg]=useState(null);
+  const [blob,setBlob]=useState(null);
+  useEffect(()=>{let off=false;(async()=>{try{if(document.fonts&&document.fonts.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1200))]);const cv=await drawWrappedImage(k,yr,stats);const bl=await new Promise(r=>cv.toBlob(r,'image/png'));if(off)return;setBlob(bl);setImg(cv.toDataURL('image/jpeg',0.7));}catch(e){}})();return()=>{off=true;};},[k]);
+  const save=()=>{if(!blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-'+yr+'-'+k+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
+  const share=async()=>{
+    if(!blob)return;
+    const file=new File([blob],'rivl-'+yr+'-'+k+'.png',{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'My '+yr+' on Rivl'});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+    save();
+  };
+  const btn={flex:1,borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text,opacity:blob?1:0.5};
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:270}}>
+      <div onClick={onClose} style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.35)"}}/>
+      <div style={{position:"absolute",left:0,right:0,bottom:0,background:"#fff",borderRadius:"16px 16px 0 0",padding:"10px 20px calc(env(safe-area-inset-bottom, 0px) + 24px)",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)"}}>
+        <div style={{display:"flex",justifyContent:"center",paddingBottom:10}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div>
+        <div style={{fontSize:18,fontWeight:800,textAlign:"center",marginBottom:12,color:C.text}}>Share this card</div>
+        <div style={{width:200,height:356,margin:"0 auto 16px",borderRadius:14,overflow:"hidden",border:`1px solid ${C.border}`,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",background:C.surface}}>{img&&<img src={img} alt="" style={{width:"100%",height:"100%",display:"block"}}/>}</div>
+        <div style={{display:"flex",gap:10}}>
+          <button className="tap" onClick={save} style={{...btn,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE"}}>Save image</button>
+          <button className="tap" onClick={share} style={{...btn,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`}}>Share</button>
+        </div>
+        <div style={{fontSize:11.5,color:C.muted,textAlign:"center",marginTop:10}}>Story size, ready for Instagram and WhatsApp</div>
+      </div>
+    </div>
+  );
+}
 function WrappedStory({stats,yr,name,rival,onClose}){
   const slides=["intro","runs"];
+  const [shr,setShr]=useState(null);
   if(stats.fav&&stats.fav.best!=null)slides.push("fav");
   if(stats.pbs>0&&stats.best)slides.push("pb");
   if(stats.air)slides.push("air");
@@ -9786,9 +9887,11 @@ function WrappedStory({stats,yr,name,rival,onClose}){
     <div style={{position:"fixed",inset:0,background:"#fff",zIndex:260,display:"flex",flexDirection:"column"}}>
       <div style={{position:"absolute",left:14,right:14,top:"calc(env(safe-area-inset-top, 0px) + 14px)",display:"flex",gap:4,zIndex:5}}>{slides.map((_,j)=><div key={j} style={{flex:1,height:3,borderRadius:2,background:j<=i?C.blue:C.border}}/>)}</div>
       <button className="tap" onClick={onClose} style={{position:"absolute",right:14,top:"calc(env(safe-area-inset-top, 0px) + 26px)",zIndex:6,width:32,height:32,borderRadius:"50%",border:"none",background:C.surface,fontSize:16,lineHeight:1,color:C.text}}>✕</button>
-      <div style={{flex:1,overflowY:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 96px) 26px 40px"}}>{body()}</div>
+      <div style={{flex:1,overflowY:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 96px) 26px 100px"}}>{body()}</div>
       <div onClick={()=>setI(Math.max(0,i-1))} style={{position:"absolute",left:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"35%",zIndex:3}}/>
       <div onClick={()=>i<slides.length-1?setI(i+1):onClose()} style={{position:"absolute",right:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"65%",zIndex:3}}/>
+      {WR_SHARE.includes(k)&&<div style={{position:"absolute",left:20,right:20,bottom:"calc(env(safe-area-inset-bottom, 0px) + 30px)",zIndex:7}}><button className="tap" onClick={()=>setShr(k)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{k==="final"?"Share your year":"Share this card"}</button></div>}
+      {shr&&<WrappedShareSheet k={shr} yr={yr} stats={stats} onClose={()=>setShr(null)}/>}
     </div>
   );
 }
