@@ -9705,8 +9705,8 @@ function WrappedCard({user,stages}){
   );
 }
 // ── Rivl Wrapped: share cards (story-size images) ──
-const WR_SHARE=["runs","fav","pb"];
-async function drawWrappedImage(k,yr,stats){
+const WR_SHARE=["runs","fav","pb","air","rivals","final"];
+async function drawWrappedImage(k,yr,stats,name,rival){
   const W=1080,H=1920,S=W/390,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif';
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;
   const ctx=cv.getContext('2d');
@@ -9774,12 +9774,52 @@ async function drawWrappedImage(k,yr,stats){
     ctx.beginPath();ctx.moveTo(40+10,cy+92+9);ctx.lineTo(40+20,cy+92+9);ctx.lineTo(40+15,cy+92+17);ctx.closePath();ctx.fillStyle=C.green;ctx.fill();
     tx(gap,40+25,cy+92+6,800,12,C.green);
   }
+  if(k==="air"||k==="rivals"||k==="final"){
+    const fmtAir=ms=>ms<60000?`${(ms/1000).toFixed(1)}s`:ms<3600000?`${Math.floor(ms/60000)}m ${Math.floor((ms%60000)/1000)}s`:`${Math.floor(ms/3600000)}h ${Math.floor((ms%3600000)/60000)}m`;
+    const wrap=(parts,x,y,sz,maxw,lh)=>{let cx=x,cy=y;parts.forEach(([t,bd])=>{ctx.font=`${bd?700:400} ${sz}px ${F}`;ctx.fillStyle=bd?C.text:C.muted;(t.match(/\S+\s*|\s+/g)||[]).forEach(w=>{const ww=ctx.measureText(w).width;if(cx+ww>x+maxw+0.5&&cx>x){cx=x;cy+=lh;}ctx.fillText(w,cx,cy);cx+=ww;});});return cy+lh;};
+    if(k==="air"){
+      const a=stats.air;
+      ctx.save();ctx.translate(26,Y-2);ctx.scale(16/24,16/24);ctx.strokeStyle=C.blue;ctx.lineWidth=2.2;ctx.lineCap='round';ctx.lineJoin='round';["M2.5 20.5h19","M3 20.5l7.5-6.5v6.5","M12 11.5C14.5 4.5 19.5 4.5 20.5 12","M18.2 10.4l2.4 2.1 1.6-2.7"].forEach(d=>ctx.stroke(new Path2D(d)));ctx.restore();
+      tx("IN THE AIR",49,Y,700,11,C.blue,1.6);
+      big(fmtAir(a.ms),Y+25);mid("of airtime",Y+101);
+      rich([["Across ",0],[`${a.n} ${a.n===1?"jump":"jumps"}`,1],[".",0]],26,Y+148,15);
+      tile(26,Y+196,164,`${(a.big/1000).toFixed(1)}s`,"Biggest air");
+      if(a.top)tile(200,Y+196,164,fit(a.top.name,136,800,20),"Most airtime",20);
+    }
+    if(k==="rivals"){
+      cap("Your rivals",Y);mid("Head to head",Y+25);
+      const cy=Y+80;rrect(ctx,26,cy,338,76,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+      ctx.beginPath();ctx.arc(40+24,cy+38,24,0,Math.PI*2);ctx.fillStyle=C.surface;ctx.fill();ctx.stroke();
+      tx((rival.name||"?").charAt(0).toUpperCase(),64,cy+26,700,20,C.muted,0,'center');
+      tx(fit(rival.name,160,700,16),102,cy+19,700,16,C.text);tx("Your biggest rival",102,cy+41,400,12,C.muted);
+      ctx.font=`800 28px ${F}`;sp(-1);const lw=ctx.measureText(String(rival.l)).width,dw=ctx.measureText(" – ").width;sp(0);
+      tx(String(rival.l),350,cy+22,800,28,C.red,-1,'right');tx(" – ",350-lw,cy+22,800,28,C.mutedL,-1,'right');tx(String(rival.w),350-lw-dw,cy+22,800,28,C.green,-1,'right');
+      let yy=cy+76+10;
+      if(rival.d>0){rich([[`${rival.d} ${rival.d===1?"draw":"draws"} too.`,0]],26,yy,15);yy+=22;}
+      if(rival.close)wrap([["Your closest battle was ",0],[`${(rival.close.ms/1000).toFixed(2)}s`,1],[" on "+rival.close.name+".",0]],26,yy+22,15,338,22);
+    }
+    if(k==="final"){
+      cap("Your year on the trails",Y);
+      tx(fit(name||"Your year",338,800,40),26,Y+25,800,40,C.text,-1);
+      const tl=[[String(stats.runs),"Runs"],[String(stats.nStages),"Stages"]];
+      if(stats.pbs>0)tl.push([String(stats.pbs),"New PBs"]);
+      tl.push(stats.air?[fmtAir(stats.air.ms),"Airtime"]:[String(stats.nDays),"Days riding"]);
+      tl.forEach(([v,l],j)=>tile(26+(j%2)*174,Y+91+Math.floor(j/2)*84,164,v,l,28));
+      const rows=Math.ceil(tl.length/2),cy=Y+91+rows*84;
+      if(stats.fav&&stats.fav.st){
+        rrect(ctx,26,cy,338,58,16);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle=C.border;ctx.lineWidth=1;ctx.stroke();
+        drawDiffDiamond(ctx,40,cy+29,20,dcol(stats.fav.st));
+        tx("MOST RIDDEN",72,cy+10,600,11,C.muted);
+        tx(fit(`${stats.fav.st.name} · ${stats.fav.n} ${stats.fav.n===1?"run":"runs"}`,270,700,15),72,cy+27,700,15,C.text);
+      }
+    }
+  }
   return cv;
 }
-function WrappedShareSheet({k,yr,stats,onClose}){
+function WrappedShareSheet({k,yr,stats,name,rival,onClose}){
   const [img,setImg]=useState(null);
   const [blob,setBlob]=useState(null);
-  useEffect(()=>{let off=false;(async()=>{try{if(document.fonts&&document.fonts.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1200))]);const cv=await drawWrappedImage(k,yr,stats);const bl=await new Promise(r=>cv.toBlob(r,'image/png'));if(off)return;setBlob(bl);setImg(cv.toDataURL('image/jpeg',0.7));}catch(e){}})();return()=>{off=true;};},[k]);
+  useEffect(()=>{let off=false;(async()=>{try{if(document.fonts&&document.fonts.ready)await Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,1200))]);const cv=await drawWrappedImage(k,yr,stats,name,rival);const bl=await new Promise(r=>cv.toBlob(r,'image/png'));if(off)return;setBlob(bl);setImg(cv.toDataURL('image/jpeg',0.7));}catch(e){}})();return()=>{off=true;};},[k]);
   const save=()=>{if(!blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-'+yr+'-'+k+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
   const share=async()=>{
     if(!blob)return;
@@ -9891,7 +9931,7 @@ function WrappedStory({stats,yr,name,rival,onClose}){
       <div onClick={()=>setI(Math.max(0,i-1))} style={{position:"absolute",left:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"35%",zIndex:3}}/>
       <div onClick={()=>i<slides.length-1?setI(i+1):onClose()} style={{position:"absolute",right:0,top:"calc(env(safe-area-inset-top, 0px) + 70px)",bottom:0,width:"65%",zIndex:3}}/>
       {WR_SHARE.includes(k)&&<div style={{position:"absolute",left:20,right:20,bottom:"calc(env(safe-area-inset-bottom, 0px) + 30px)",zIndex:7}}><button className="tap" onClick={()=>setShr(k)} style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text}}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{k==="final"?"Share your year":"Share this card"}</button></div>}
-      {shr&&<WrappedShareSheet k={shr} yr={yr} stats={stats} onClose={()=>setShr(null)}/>}
+      {shr&&<WrappedShareSheet k={shr} yr={yr} stats={stats} name={name} rival={rival} onClose={()=>setShr(null)}/>}
     </div>
   );
 }
