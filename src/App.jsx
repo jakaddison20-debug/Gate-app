@@ -12338,13 +12338,13 @@ function DayRecapPreviewSheet({recap,name,posting,onPost,onDismiss}){
 // ── App updates: "New update ready" banner + What's new sheet ──
 // For each big update: change WHATS_NEW (id + text) AND public/version.json (same id).
 const WHATS_NEW={
-  id:"share-1",
-  title:"Share your rides",
-  sub:"Turn your times into a card for your story, with Rivl on it.",
+  id:"air-1",
+  title:"Airtime and honest times",
+  sub:"Track your jumps. Runs that lose GPS are now marked as estimates.",
   fresh:[
-    {k:"share",t:"Share cards",s:"New PBs, head to head, race day, your progress and more, as an image ready for Instagram"},
-    {k:"trend",t:"Improvement",s:"See how much faster you are on a stage after 5 runs"},
-    {k:"ring",t:"Consistency",s:"A score for how steady your runs are, stage by stage"}
+    {k:"air",t:"Airtime",s:"See how long you're in the air on each stage. Turn it on in Settings"},
+    {k:"trend",t:"Your year",s:"Total airtime, jumps and your biggest air, on your Profile"},
+    {k:"warn",t:"Estimated times",s:"If Rivl leaves the screen mid-run, the time is marked as an estimate and kept off leaderboards"}
   ],
   items:[
     {k:"cal",t:"Private courses",s:"Make a course just for your mates and share a join code. Planned courses show with days to go"},
@@ -12363,6 +12363,8 @@ const WHATS_NEW={
 function WnIcon({k}){
   const p={width:22,height:22,viewBox:"0 0 24 24",fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
   if(k==="crown")return <TrophyCrown size={22} color={C.blue}/>;
+  if(k==="air")return <AirIcon color={C.blue} size={22}/>;
+  if(k==="warn")return <svg {...p}><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>;
   if(k==="share")return <svg {...p}><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>;
   if(k==="trend")return <svg {...p}><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>;
   if(k==="ring")return <svg {...p}><circle cx="12" cy="12" r="9" opacity=".3"/><path d="M12 3a9 9 0 11-8.5 6" strokeWidth="2.4"/></svg>;
