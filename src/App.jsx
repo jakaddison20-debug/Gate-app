@@ -62,6 +62,7 @@ const START_NEAR_M=40;
 const START_ARM_MIN_M=20;
 const FEED_TYPES=['stage_record','personal_best','course_finish','stage_created','course_created','day_recap','h2h_result'];
 
+function smoothStageLine(co,st){if(!co||co.length<3)return co;let p=co;if(st&&st.start&&st.finish&&p.length>3){const d=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2,s0=[st.start.lng,st.start.lat],f0=[st.finish.lng,st.finish.lat],n=p.length,h=Math.floor(n/2);let i0=0,i1=n-1;for(let i=0;i<=h;i++)if(d(p[i],s0)<d(p[i0],s0))i0=i;for(let i=n-1;i>h;i--)if(d(p[i],f0)<d(p[i1],f0))i1=i;if(i1-i0>=2)p=[s0].concat(p.slice(i0+1,i1),[f0]);}for(let k=0;k<2;k++){const o=[p[0]];for(let i=0;i<p.length-1;i++){const a=p[i],b=p[i+1];o.push([.75*a[0]+.25*b[0],.75*a[1]+.25*b[1]],[.25*a[0]+.75*b[0],.25*a[1]+.75*b[1]]);}o.push(p[p.length-1]);p=o;}return p;}
 function haversine(a,b){const R=6371000,dLat=((b.lat-a.lat)*Math.PI)/180,dLng=((b.lng-a.lng)*Math.PI)/180,s=Math.sin(dLat/2)**2+Math.cos((a.lat*Math.PI)/180)*Math.cos((b.lat*Math.PI)/180)*Math.sin(dLng/2)**2;return R*2*Math.atan2(Math.sqrt(s),Math.sqrt(1-s));}
 function metersOffset(from,to){const latRad=from.lat*Math.PI/180;return{x:(to.lng-from.lng)*111320*Math.cos(latRad),y:(to.lat-from.lat)*110540};}
 function segmentCrossesGate(prevPos,currPos,gate,radius){if(!prevPos)return false;const a=metersOffset(gate,prevPos);const b=metersOffset(gate,currPos);const dx=b.x-a.x,dy=b.y-a.y;const lenSq=dx*dx+dy*dy;let t=lenSq===0?0:-(a.x*dx+a.y*dy)/lenSq;t=Math.max(0,Math.min(1,t));const cx=a.x+t*dx,cy=a.y+t*dy;return Math.sqrt(cx*cx+cy*cy)<=radius;}
@@ -1155,8 +1156,8 @@ map.current.addImage('stage-pin',ctx.getImageData(0,0,24,24));
                     if(stage.line_coords&&stage.line_coords.length>1){
 
             const id='line-'+stage.id;
-            map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:stage.line_coords.map(c=>[c.lng,c.lat])}}});
-            map.current.addLayer({id,type:'line',source:id,paint:{'line-color':stageColor,'line-width':3,'line-opacity':0.9}});
+            map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(stage.line_coords.map(c=>[c.lng,c.lat]),stage)}}});
+            map.current.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':stageColor,'line-width':3,'line-opacity':0.9}});
           }
         });
 
@@ -9148,8 +9149,8 @@ function CourseStagesMap({courseStages,height=170}){
       const coords=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
       coords.forEach(c=>boundsPoints.push([c.lng,c.lat]));
       const id='course-line-'+stage.id;
-      map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:coords.map(c=>[c.lng,c.lat])}}});
-      map.current.addLayer({id,type:'line',source:id,paint:{'line-color':'#2563EB','line-width':4,'line-opacity':0.9}});
+      map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(coords.map(c=>[c.lng,c.lat]),stage)}}});
+      map.current.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#2563EB','line-width':4,'line-opacity':0.9}});
       layerIdsRef.current.push(id);
       const el=document.createElement('div');
       el.style.cssText='width:24px;height:24px;border-radius:50%;background:#2563EB;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;font-family:Inter,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.3);';
@@ -9211,7 +9212,7 @@ function CourseStagePickerMap({stages,selectedIds,onToggle}){
     markersRef.current.forEach(m=>m.remove());
     markersRef.current=[];
     stages.forEach(stage=>{
-      const idx=selectedIds.indexOf(stage.id);try{const lid='pick-line-'+stage.id;const co=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];const gj={type:'Feature',geometry:{type:'LineString',coordinates:co.map(c=>[c.lng,c.lat])}};if(map.current.getSource(lid)){map.current.getSource(lid).setData(gj);}else{map.current.addSource(lid,{type:'geojson',data:gj});map.current.addLayer({id:lid,type:'line',source:lid,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':courseDiffColor(stage),'line-width':4}});}map.current.setPaintProperty(lid,'line-opacity',idx>=0?1:0.55);}catch(e){}
+      const idx=selectedIds.indexOf(stage.id);try{const lid='pick-line-'+stage.id;const co=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];const gj={type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(co.map(c=>[c.lng,c.lat]),stage)}};if(map.current.getSource(lid)){map.current.getSource(lid).setData(gj);}else{map.current.addSource(lid,{type:'geojson',data:gj});map.current.addLayer({id:lid,type:'line',source:lid,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':courseDiffColor(stage),'line-width':4}});}map.current.setPaintProperty(lid,'line-opacity',idx>=0?1:0.55);}catch(e){}
       const on=idx>=0;
       const pt=midpoint(stage);
       const el=document.createElement('div');
@@ -9278,7 +9279,7 @@ function FeedStopPicker({courseStages,onAdd,onCancel}){
       const opts={container:box.current,style:'mapbox://styles/mapbox/outdoors-v12'};
       if(pts.length){const la=pts.map(p=>p[1]),ln=pts.map(p=>p[0]);opts.bounds=[[Math.min(...ln),Math.min(...la)],[Math.max(...ln),Math.max(...la)]];opts.fitBoundsOptions={padding:50};}else{opts.center=[DEFAULT_CENTER.lng,DEFAULT_CENTER.lat];opts.zoom=13;}
       map.current=new mapboxgl.Map(opts);
-      map.current.on('load',()=>{courseStages.forEach((st,i)=>{const cs=st.line_coords&&st.line_coords.length>1?st.line_coords:[st.start,st.finish];const id='fs-line-'+i;map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:cs.map(c=>[c.lng,c.lat])}}});map.current.addLayer({id,type:'line',source:id,paint:{'line-color':courseDiffColor(st),'line-width':4,'line-opacity':0.9}});new mapboxgl.Marker({element:coursePinEl(i+1,false),anchor:'bottom'}).setLngLat([st.start.lng,st.start.lat]).addTo(map.current);});});
+      map.current.on('load',()=>{courseStages.forEach((st,i)=>{const cs=st.line_coords&&st.line_coords.length>1?st.line_coords:[st.start,st.finish];const id='fs-line-'+i;map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(cs.map(c=>[c.lng,c.lat]),st)}}});map.current.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':courseDiffColor(st),'line-width':4,'line-opacity':0.9}});new mapboxgl.Marker({element:coursePinEl(i+1,false),anchor:'bottom'}).setLngLat([st.start.lng,st.start.lat]).addTo(map.current);});});
     });
     return()=>{try{map.current&&map.current.remove();}catch(e){}map.current=null;};
   },[]);
@@ -9555,8 +9556,8 @@ function RaceMapOverlay({courseStages,onClose,doneCount=0,feedStops=[]}){
         courseStages.forEach((stage,i)=>{
           const coords=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
           const id='race-line-'+stage.id;
-          map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:coords.map(c=>[c.lng,c.lat])}}});
-          map.current.addLayer({id,type:'line',source:id,paint:{'line-color':'#2563EB','line-width':4,'line-opacity':0.9}});
+          map.current.addSource(id,{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(coords.map(c=>[c.lng,c.lat]),stage)}}});
+          map.current.addLayer({id,type:'line',source:id,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#2563EB','line-width':4,'line-opacity':0.9}});
           const el=document.createElement('div');
           el.style.cssText='width:26px;height:26px;border-radius:50%;background:#2563EB;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;font-family:Inter,sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.3);';
           el.textContent=String(i+1);
