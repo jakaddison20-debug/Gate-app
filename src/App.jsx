@@ -8984,7 +8984,7 @@ function NewStageSheet({onClose,onSave}){
       <div style={{position:"sticky",bottom:74,margin:"0 -16px",background:"#fff",borderTop:`1px solid ${C.border}`,padding:"12px 16px"}}>
         {missing.length>0&&<div style={{textAlign:"center",fontSize:12,color:C.muted,marginBottom:8}}>To create: {missing.join(" and ")}</div>}
         <button className="tap" onClick={()=>canSave&&onSave({id:Date.now(),name:name.trim(),start,finish,privacy,difficulty,builtBy:builtBy.trim(),time:null,cr:false,crHolder:null,crDate:null,lineCoords})}
-          style={{width:"100%",background:canSave?C.orange:C.surface,border:canSave?"none":`1px solid ${C.border}`,borderRadius:12,padding:15,color:canSave?"#fff":C.mutedL,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
+          style={{width:"100%",background:canSave?"rgba(37,99,235,0.10)":C.surface,border:canSave?`1.5px solid ${C.blue}`:`1.5px solid ${C.border}`,borderRadius:12,padding:15,color:canSave?C.text:C.mutedL,fontSize:15,fontWeight:700,transition:"all 0.2s"}}>
           Create Stage
         </button>
       </div>
