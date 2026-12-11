@@ -5028,7 +5028,7 @@ function TeamTabCard({group,onOpen,onSub}){
     </div>
   );
 }
-function TeamsTab({user,onOpenTeam,onOpenSub}){
+function TeamsTab({user,onOpenTeam,onOpenSub,refresh}){
   const [groups,setGroups]=useState(null);
   const [mode,setMode]=useState("teams");
   const [view,setView]=useState("list");
@@ -5045,7 +5045,10 @@ function TeamsTab({user,onOpenTeam,onOpenSub}){
     });
   };
   useEffect(()=>{load();},[]);
-  if(view!=="list")return <GroupsScreen user={user} startView={view} onBack={()=>setView("list")} onDone={()=>{setView("list");load();}} onOpenGroup={onOpenTeam}/>;
+  useEffect(()=>{if(refresh)load();},[refresh]);
+  const [grpIds,setGrpIds]=useState(null);
+  useEffect(()=>{supabase.from("groups").select("id").eq("kind","group").then(({data,error})=>{if(!error&&data)setGrpIds(new Set(data.map(r=>String(r.id))));});},[]);
+  if(view!=="list")return <GroupsScreen kind={mode==="groups"?"group":"team"} user={user} startView={view} onBack={()=>setView("list")} onDone={()=>{setView("list");load();}} onOpenGroup={onOpenTeam}/>;
   return(
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
       <div style={{padding:"12px 16px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:10,flexShrink:0,background:"#fff"}}>
@@ -5058,13 +5061,13 @@ function TeamsTab({user,onOpenTeam,onOpenSub}){
       </div>
       <div style={{flex:1,overflowY:"auto",paddingBottom:100}}>
         {mode==="groups"
-          ?<div style={{padding:16}}><div style={{background:"#fff",border:`1px dashed ${C.border}`,borderRadius:14,padding:"22px 16px",textAlign:"center",fontSize:13,color:C.muted,lineHeight:1.4}}>Groups for chilled riding crews are coming soon.</div></div>
+          ?<GroupsPanel key={refresh} user={user} onOpenGroup={onOpenTeam} onOpenSub={onOpenSub} onJoin={()=>setView("join")}/>
           :groups===null
             ?<div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>
             :<>
               <div style={{padding:"16px 16px 0",display:"flex",flexDirection:"column",gap:14}}>
                 {groups.length===0&&<div style={{background:"#fff",border:`1px dashed ${C.border}`,borderRadius:14,padding:16,textAlign:"center",fontSize:13,color:C.muted,lineHeight:1.4}}>No teams yet. Tap New to create one, or join with a code.</div>}
-                {groups.map(g=><TeamTabCard key={g.id} group={g} onOpen={onOpenTeam} onSub={onOpenSub}/>)}
+                {groups.filter(g=>!(grpIds&&grpIds.has(String(g.id)))).map(g=><TeamTabCard key={g.id} group={g} onOpen={onOpenTeam} onSub={onOpenSub}/>)}
               </div>
               <div style={{padding:"18px 16px"}}>
                 <button className="tap" onClick={()=>setView("join")} style={{width:"100%",background:C.surface,border:`1px dashed ${C.border}`,borderRadius:12,padding:13,fontSize:13,color:C.muted,fontWeight:500}}>Have a code? Join a team</button>
@@ -5074,7 +5077,7 @@ function TeamsTab({user,onOpenTeam,onOpenSub}){
     </div>
   );
 }
-function GroupsScreen({user,onBack,onOpenGroup,h2h,onOpenH2h,startView,onDone}){
+function GroupsScreen({user,onBack,onOpenGroup,h2h,onOpenH2h,startView,onDone,kind}){
   const [groups,setGroups]=useState(null);
   const [view,setView]=useState(startView||'list');
   const [newName,setNewName]=useState("");
@@ -5105,7 +5108,7 @@ function GroupsScreen({user,onBack,onOpenGroup,h2h,onOpenH2h,startView,onDone}){
     if(!trimmed)return;
     setCreating(true);
     const code=Math.random().toString(36).substring(2,8).toUpperCase();
-    const{data,error}=await supabase.from('groups').insert({name:trimmed,code,created_by:user.id}).select().single();
+    const{data,error}=await supabase.from('groups').insert(kind==="group"?{name:trimmed,code,created_by:user.id,kind:"group"}:{name:trimmed,code,created_by:user.id}).select().single();
     if(error){alert(error.message);setCreating(false);return;}
     const{error:memberError}=await supabase.from('group_members').insert({group_id:data.id,user_id:user.id});
     if(memberError){alert(memberError.message);setCreating(false);return;}
@@ -5133,7 +5136,7 @@ function GroupsScreen({user,onBack,onOpenGroup,h2h,onOpenH2h,startView,onDone}){
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
       <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
         <button className="tap" onClick={()=>view==='list'?onBack():(onDone?onDone():setView('list'))} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
-        <div style={{fontSize:17,fontWeight:700,color:C.text,flex:1}}>{view==='list'?'':view==='create'?'New Team':'Join Team'}</div>
+        <div style={{fontSize:17,fontWeight:700,color:C.text,flex:1}}>{view==='list'?'':view==='create'?(kind==='group'?'New Group':'New Team'):(kind==='group'?'Join Group':'Join Team')}</div>
         {view==='list'&&<button className="tap newPill" onClick={()=>setView('create')} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:"9px 16px",color:C.blue,fontSize:15,fontWeight:700}}><Icon.Plus size={16} color={C.blue}/>New</button>}
       </div>
       <div style={{flex:1,overflowY:"auto"}}>
@@ -5179,8 +5182,8 @@ function GroupsScreen({user,onBack,onOpenGroup,h2h,onOpenH2h,startView,onDone}){
         )}
         {view==='create'&&(
           <div style={{padding:"20px 16px"}}>
-            <input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Team name e.g. Sunday Grinders" style={{width:"100%",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:16,boxSizing:"border-box"}}/>
-            <button className="tap" onClick={createGroup} disabled={!newName.trim()||creating} style={{width:"100%",background:newName.trim()?C.blue:C.surface,border:"none",borderRadius:12,padding:15,color:newName.trim()?"#fff":C.muted,fontSize:15,fontWeight:700}}>{creating?"Creating…":"Create Team"}</button>
+            <input value={newName} onChange={e=>setNewName(e.target.value)} placeholder={kind==="group"?"Group name e.g. Thursday Spins":"Team name e.g. Sunday Grinders"} style={{width:"100%",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,color:C.text,background:C.surface,marginBottom:16,boxSizing:"border-box"}}/>
+            <button className="tap" onClick={createGroup} disabled={!newName.trim()||creating} style={{width:"100%",background:newName.trim()?C.blue:C.surface,border:"none",borderRadius:12,padding:15,color:newName.trim()?"#fff":C.muted,fontSize:15,fontWeight:700}}>{creating?"Creating…":kind==="group"?"Create Group":"Create Team"}</button>
           </div>
         )}
         {view==='join'&&(
@@ -6022,7 +6025,223 @@ function TeamInviteSheet({code,onClose,onOpenTeam}){
   );
 }
 
-function TeamHomeScreen({group,user,onBack,onOpenMap,onOpenCal,onOpenTroph,onOpenChat,toast,onToastDone}){
+function GroupTabCard({group,onOpen,onSub}){
+  const [unread,setUnread]=useState(0);
+  useEffect(()=>{
+    let on=true;
+    supabase.rpc("team_month",{p_group_id:group.id}).then(({data})=>{if(on&&data&&data.chat_unread)setUnread(data.chat_unread);});
+    return()=>{on=false;};
+  },[group.id]);
+  const n=group.memberCount||0;
+  const ic={fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
+  const tiles=[
+    {k:"chat",l:"Chat",b:unread,i:<svg width="20" height="20" viewBox="0 0 24 24" {...ic}><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>},
+    {k:"cal",l:"Calendar",b:0,i:<svg width="20" height="20" viewBox="0 0 24 24" {...ic}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>},
+    {k:"map",l:"Map",b:0,i:<Icon.Map size={20} color={C.blue}/>}
+  ];
+  return(
+    <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:22,overflow:"hidden",boxShadow:"0 1px 2px rgba(0,0,0,0.04), 0 10px 28px -14px rgba(0,0,0,0.18)",flexShrink:0}}>
+      <button className="tap" onClick={()=>onOpen(group)} style={{width:"100%",border:"none",background:"none",textAlign:"left",display:"flex",alignItems:"center",gap:12,padding:"16px 16px 14px"}}>
+        <div style={{width:48,height:48,borderRadius:15,background:"#EFF6FF",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon.Users size={24} color={C.blue}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:18,fontWeight:800,letterSpacing:-0.3,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{group.name}</div>
+          <div style={{fontSize:13,color:C.muted,marginTop:3}}>{n} rider{n===1?"":"s"}</div>
+        </div>
+        <Icon.ChevronRight size={18} color={C.mutedL}/>
+      </button>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,padding:"0 12px 14px"}}>
+        {tiles.map(t=>(
+          <button key={t.k} className="tap" onClick={()=>onSub(group,t.k)} style={{position:"relative",border:"none",background:C.surface,borderRadius:14,padding:"12px 4px 10px",display:"flex",flexDirection:"column",alignItems:"center",gap:6,fontSize:12,fontWeight:600,color:C.text}}>
+            <div style={{width:36,height:36,borderRadius:11,background:"#fff",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 1px 2px rgba(0,0,0,0.06)"}}>{t.i}</div>
+            {t.l}
+            {t.b>0&&<span style={{position:"absolute",top:6,right:10,minWidth:19,height:19,borderRadius:10,background:C.blue,color:"#fff",fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 5px",border:`2px solid ${C.surface}`,boxSizing:"border-box"}}>{t.b}</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+function GroupsPanel({user,onOpenGroup,onOpenSub,onJoin}){
+  const [list,setList]=useState(null);
+  useEffect(()=>{
+    let on=true;
+    (async()=>{
+      const {data:mem}=await supabase.from("group_members").select("group_id").eq("user_id",user.id);
+      const ids=(mem||[]).map(m=>m.group_id);
+      if(!ids.length){if(on)setList([]);return;}
+      const {data,error}=await supabase.from("groups").select("id,name,code,created_by,kind,group_members(count)").in("id",ids).eq("kind","group");
+      if(!on)return;
+      if(error){console.log(error);setList([]);return;}
+      setList((data||[]).map(g=>({id:g.id,name:g.name,code:g.code,created_by:g.created_by,kind:"group",memberCount:g.group_members?.[0]?.count||0})));
+    })();
+    return()=>{on=false;};
+  },[user.id]);
+  if(list===null)return <div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>;
+  return(
+    <>
+      <div style={{padding:"16px 16px 0",display:"flex",flexDirection:"column",gap:14}}>
+        {list.length===0&&<div style={{background:"#fff",border:`1px dashed ${C.border}`,borderRadius:14,padding:16,textAlign:"center",fontSize:13,color:C.muted,lineHeight:1.4}}>No groups yet. Tap New to start one, or join with a code.</div>}
+        {list.map(g=><GroupTabCard key={g.id} group={g} onOpen={onOpenGroup} onSub={onOpenSub}/>)}
+      </div>
+      <div style={{padding:"18px 16px"}}>
+        <button className="tap" onClick={onJoin} style={{width:"100%",background:C.surface,border:`1px dashed ${C.border}`,borderRadius:12,padding:13,fontSize:13,color:C.muted,fontWeight:500}}>Have a code? Join a group</button>
+      </div>
+    </>
+  );
+}
+function GroupHomeScreen({group,user,onSettings,onBack,onOpenMap,onOpenCal,onOpenChat,toast,onToastDone}){
+  const [d,setD]=useState(null);
+  const [err,setErr]=useState(false);
+  useEffect(()=>{
+    supabase.rpc("team_month",{p_group_id:group.id}).then(({data,error})=>{
+      if(error||!data){console.log(error);setErr(error?error.message:"No data came back");return;}
+      setD(data);
+    });
+  },[group.id]);
+  const shareGroup=()=>{
+    const shareText=`Join ${group.name} on Rivl. Chat, plan rides and share stages with the crew. ${window.location.origin}/?join=${group.code}`;
+    if(navigator.share){navigator.share({title:group.name,text:shareText}).catch(()=>{});}
+    else if(navigator.clipboard){navigator.clipboard.writeText(shareText).then(()=>alert("Invite link copied"));}
+  };
+  const copyCode=()=>{if(navigator.clipboard)navigator.clipboard.writeText(group.code).then(()=>alert("Code copied"));};
+  const members=d?d.members:[];
+  const ic={fill:"none",stroke:C.blue,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"};
+  const tiles=[
+    {key:"chat",title:"Chat",sub:chatSub(d&&d.chat_unread),badge:d?d.chat_unread:0,icon:<svg width="20" height="20" viewBox="0 0 24 24" {...ic}><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>,onPress:onOpenChat},
+    {key:"cal",title:"Calendar",sub:calNextLabel(d&&d.next_ride),icon:<svg width="20" height="20" viewBox="0 0 24 24" {...ic}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>,onPress:onOpenCal},
+    {key:"map",title:"Group map",sub:"Where your group has ridden",icon:<Icon.Map size={20} color={C.blue}/>,onPress:onOpenMap,wide:true}
+  ];
+  const label=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:8}}>{t}</div>;
+  return(
+    <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
+      <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onBack} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:19,fontWeight:700,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{group.name}</div>
+          <div style={{fontSize:12,color:C.muted}}>{d?d.riders:"…"} member{d&&d.riders===1?"":"s"}</div>
+        </div>
+        <button className="tap" onClick={onSettings} style={{background:"none",border:"none",padding:6}}><Icon.Settings size={20} color={C.muted}/></button><button className="tap" onClick={shareGroup} style={{background:"none",border:"none",padding:6}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+      </div>
+      <div style={{flex:1,overflowY:"auto",padding:"16px 16px 28px"}}>
+        {toast&&<InviteToast msg={toast} onDone={onToastDone}/>}
+        {err?<div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Could not load the group. {String(err)}</div>
+        :!d?<div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>
+        :(<>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:22}}>
+            {tiles.map(t=>(
+              <button key={t.key} className="tap" onClick={t.onPress} style={{position:"relative",gridColumn:t.wide?"1 / -1":"auto",background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:14,textAlign:"left",display:"flex",flexDirection:t.wide?"row":"column",alignItems:t.wide?"center":"flex-start",gap:t.wide?12:10}}>
+                <div style={{width:36,height:36,borderRadius:10,background:`${C.blue}12`,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{t.icon}</div>
+                <div><div style={{fontSize:15,fontWeight:700,color:C.text}}>{t.title}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{t.sub}</div></div>
+                {t.badge>0&&<div style={{position:"absolute",top:12,right:12,minWidth:20,height:20,borderRadius:10,background:C.blue,color:"#fff",fontSize:11,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 6px"}}>{t.badge>9?"9+":t.badge}</div>}
+              </button>
+            ))}
+          </div>
+          {label("Members")}
+          <div style={{border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden",marginBottom:22}}>
+            {members.map((m,i)=>(
+              <div key={m.user_id} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 14px",borderTop:i?`1px solid ${C.border}`:"none"}}>
+                <Avatar size={34} url={m.avatar_url}/>
+                <div style={{fontSize:14,fontWeight:600,color:C.text}}>{m.name||"Rider"}{m.user_id===user.id&&<span style={{color:C.muted,fontWeight:500}}> (you)</span>}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:C.surface,border:`1px dashed ${C.border}`,borderRadius:12,padding:"12px 14px"}}>
+            <div>
+              <div style={{fontSize:10,fontWeight:700,color:C.muted,letterSpacing:0.6,textTransform:"uppercase"}}>Group code</div>
+              <div style={{fontSize:20,fontWeight:800,color:C.text,letterSpacing:3,marginTop:2}}>{group.code}</div>
+            </div>
+            <button className="tap" onClick={copyCode} style={{background:"none",border:"none",padding:6}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>
+          </div>
+        </>)}
+      </div>
+    </div>
+  );
+}
+function GroupSettingsScreen({group,user,onBack,onRenamed,onGone}){
+  const w=group.kind==="group"?"group":"team";
+  const W=w.charAt(0).toUpperCase()+w.slice(1);
+  const mine=group.created_by===user.id;
+  const [name,setName]=useState(group.name);
+  const [busy,setBusy]=useState(false);
+  const [confirm,setConfirm]=useState(null);
+  const [msg,setMsg]=useState("");
+  const gid=String(group.id);
+  const label=t=><div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5,marginBottom:8}}>{t}</div>;
+  const save=async()=>{
+    const v=name.trim();
+    if(!v||v===group.name||busy)return;
+    setBusy(true);setMsg("");
+    const {error}=await supabase.rpc("rename_group",{p_group_id:gid,p_name:v});
+    setBusy(false);
+    if(error){console.log(error);setMsg("Could not save. "+error.message);return;}
+    onRenamed(v);
+  };
+  const shareIt=()=>{
+    const t=`Join ${group.name} on Rivl. ${window.location.origin}/?join=${group.code}`;
+    if(navigator.share){navigator.share({title:group.name,text:t}).catch(()=>{});}
+    else if(navigator.clipboard){navigator.clipboard.writeText(t).then(()=>alert("Invite link copied"));}
+  };
+  const doIt=async()=>{
+    if(busy)return;
+    setBusy(true);setMsg("");
+    const {error}=await supabase.rpc(confirm==="delete"?"delete_group":"leave_group",{p_group_id:gid});
+    setBusy(false);
+    if(error){console.log(error);setConfirm(null);setMsg("Could not do that. "+error.message);return;}
+    onGone();
+  };
+  const trash=<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>;
+  const out=<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
+  const canSave=mine&&name.trim()&&name.trim()!==group.name&&!busy;
+  return(
+    <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff",position:"relative"}}>
+      <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
+        <button className="tap" onClick={onBack} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
+        <div style={{fontSize:19,fontWeight:700,color:C.text}}>{W} settings</div>
+      </div>
+      <div style={{flex:1,overflowY:"auto",padding:"20px 16px 28px"}}>
+        {label(W+" name")}
+        {mine
+          ?<input value={name} onChange={e=>setName(e.target.value)} maxLength={40} style={{width:"100%",boxSizing:"border-box",border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,background:C.surface,fontFamily:"inherit",color:C.text,outline:"none"}}/>
+          :<><div style={{border:`1.5px solid ${C.border}`,borderRadius:10,padding:"13px 14px",fontSize:15,background:C.surface,color:C.muted}}>{group.name}</div><div style={{fontSize:12,color:C.muted,marginTop:6}}>Only the {w} creator can rename it.</div></>}
+        {mine&&<button className="tap" onClick={save} disabled={!canSave} style={{width:"100%",background:C.blue,border:"none",borderRadius:14,padding:15,color:"#fff",fontSize:15,fontWeight:700,marginTop:12,opacity:canSave?1:0.4}}>{busy?"Saving…":"Save changes"}</button>}
+        {msg&&<div style={{fontSize:12,color:"#DC2626",marginTop:10}}>{msg}</div>}
+        <div style={{height:26}}/>
+        {label(W+" code")}
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:C.surface,border:`1px dashed ${C.border}`,borderRadius:12,padding:"12px 14px"}}>
+          <div style={{fontSize:20,fontWeight:800,color:C.text,letterSpacing:3}}>{group.code}</div>
+          <button className="tap" onClick={shareIt} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"8px 14px",fontSize:13,fontWeight:700,color:C.text}}>Share invite</button>
+        </div>
+        <div style={{fontSize:12,color:C.muted,marginTop:6}}>Anyone with this code can join.</div>
+        <div style={{height:26}}/>
+        {label("Danger zone")}
+        <div style={{border:"1px solid #F3D0D0",borderRadius:14,overflow:"hidden"}}>
+          <button className="tap" onClick={()=>setConfirm(mine?"delete":"leave")} style={{width:"100%",display:"flex",alignItems:"center",gap:14,padding:16,background:"#fff",border:"none",textAlign:"left"}}>
+            {mine?trash:out}
+            <div><div style={{fontSize:15,fontWeight:600,color:"#DC2626"}}>{mine?"Delete "+w:"Leave "+w}</div><div style={{fontSize:12,color:C.muted,fontWeight:500,marginTop:2}}>{mine?"Removes it for all riders":"You can rejoin with the code"}</div></div>
+          </button>
+        </div>
+      </div>
+      {confirm&&(<>
+        <div onClick={()=>!busy&&setConfirm(null)} style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.3)",zIndex:300}}/>
+        <div style={{position:"absolute",left:0,right:0,bottom:0,zIndex:301,background:"#fff",borderRadius:"16px 16px 0 0",padding:"0 20px calc(34px + env(safe-area-inset-bottom, 0px))",boxShadow:"0 -8px 30px rgba(0,0,0,0.12)"}}>
+          <div style={{display:"flex",justifyContent:"center",padding:"10px 0 14px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div>
+          {confirm==="delete"&&<div style={{width:48,height:48,borderRadius:14,background:"#FEF2F2",display:"flex",alignItems:"center",justifyContent:"center",marginBottom:14}}>{trash}</div>}
+          <div style={{fontSize:24,fontWeight:800,letterSpacing:-0.3,color:C.text}}>{confirm==="delete"?"Delete ":"Leave "}{group.name}?</div>
+          <div style={{fontSize:14,color:C.muted,marginTop:6,lineHeight:1.4}}>{confirm==="delete"?`This removes the ${w}, its chat, calendar and map for all riders. It can't be undone.`:`You'll lose the chat and calendar. You can rejoin any time with the ${w} code.`}</div>
+          <button className="tap" onClick={doIt} disabled={busy} style={{width:"100%",background:"#DC2626",border:"none",borderRadius:14,padding:16,color:"#fff",fontSize:15,fontWeight:700,marginTop:22,opacity:busy?0.6:1}}>{busy?"Please wait…":(confirm==="delete"?"Delete ":"Leave ")+w}</button>
+          <button className="tap" onClick={()=>setConfirm(null)} disabled={busy} style={{width:"100%",background:"none",border:"none",padding:"14px 0 0",color:C.muted,fontSize:14,fontWeight:600}}>Cancel</button>
+        </div>
+      </>)}
+    </div>
+  );
+}
+function TeamHomeScreen(p){
+  const [showSet,setShowSet]=useState(false);
+  if(showSet)return <GroupSettingsScreen group={p.group} user={p.user} onBack={()=>setShowSet(false)} onRenamed={n=>{p.onRenamed&&p.onRenamed(n);setShowSet(false);}} onGone={()=>{p.onGone&&p.onGone();}}/>;
+  const Inner=p.group.kind==="group"?GroupHomeScreen:TeamHomeInner;
+  return <Inner {...p} onSettings={()=>setShowSet(true)}/>;
+}
+function TeamHomeInner({group,user,onSettings,onBack,onOpenMap,onOpenCal,onOpenTroph,onOpenChat,toast,onToastDone}){
   const [d,setD]=useState(null);
   const [err,setErr]=useState(false);
   useEffect(()=>{
@@ -6056,7 +6275,7 @@ function TeamHomeScreen({group,user,onBack,onOpenMap,onOpenCal,onOpenTroph,onOpe
           <div style={{fontSize:19,fontWeight:700,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{group.name}</div>
           <div style={{fontSize:12,color:C.muted}}>{d?d.riders:"…"} member{d&&d.riders===1?"":"s"}</div>
         </div>
-        <button className="tap" onClick={shareTeam} style={{background:"none",border:"none",padding:6}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+        <button className="tap" onClick={onSettings} style={{background:"none",border:"none",padding:6}}><Icon.Settings size={20} color={C.muted}/></button><button className="tap" onClick={shareTeam} style={{background:"none",border:"none",padding:6}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
       </div>
       <div style={{flex:1,overflowY:"auto",padding:"16px 16px 28px"}}>
         {toast&&<InviteToast msg={toast} onDone={onToastDone}/>}
@@ -12929,6 +13148,7 @@ export default function App(){
   const [teamChatOpen,setTeamChatOpen]=useState(false);
   const [pickingGroup,setPickingGroup]=useState(null);
   const [teamDirect,setTeamDirect]=useState(false);
+  const [teamsRefresh,setTeamsRefresh]=useState(0);
   useEffect(()=>{
     if(!showGroups){if(teamDirect)setTeamDirect(false);return;}
     if(!activeGroup){setShowGroups(false);setTab("teams");return;}
@@ -13522,7 +13742,7 @@ if(showBikeSetup)return(
                 setShowGroups(false);
                 setTab('map');
               }}/>
-            :teamCalOpen?<TeamCalendarScreen group={activeGroup} user={user} stages={stages} onBack={()=>setTeamCalOpen(false)}/>:teamTrophOpen?<TeamTrophiesScreen group={activeGroup} user={user} onBack={()=>setTeamTrophOpen(false)}/>:teamChatOpen?<TeamChatScreen group={activeGroup} user={user} stages={stages} onBack={()=>setTeamChatOpen(false)} onViewStage={id=>{setShowGroups(false);goToStage(id);}}/>:<TeamHomeScreen group={activeGroup} user={user} onBack={()=>setActiveGroup(null)} onOpenMap={()=>setGroupMapOpen(true)} onOpenCal={()=>setTeamCalOpen(true)} onOpenTroph={()=>setTeamTrophOpen(true)} onOpenChat={()=>setTeamChatOpen(true)} toast={inviteMsg} onToastDone={()=>setInviteMsg("")}/>)
+            :teamCalOpen?<TeamCalendarScreen group={activeGroup} user={user} stages={stages} onBack={()=>setTeamCalOpen(false)}/>:teamTrophOpen?<TeamTrophiesScreen group={activeGroup} user={user} onBack={()=>setTeamTrophOpen(false)}/>:teamChatOpen?<TeamChatScreen group={activeGroup} user={user} stages={stages} onBack={()=>setTeamChatOpen(false)} onViewStage={id=>{setShowGroups(false);goToStage(id);}}/>:<TeamHomeScreen group={activeGroup} user={user} onBack={()=>setActiveGroup(null)} onOpenMap={()=>setGroupMapOpen(true)} onOpenCal={()=>setTeamCalOpen(true)} onOpenTroph={()=>setTeamTrophOpen(true)} onOpenChat={()=>setTeamChatOpen(true)} toast={inviteMsg} onToastDone={()=>setInviteMsg("")} onRenamed={n=>{setActiveGroup(g=>g?{...g,name:n}:g);setTeamsRefresh(x=>x+1);}} onGone={()=>{setActiveGroup(null);setTeamsRefresh(x=>x+1);}}/>)
         :null}
     </div>
   );
@@ -13743,7 +13963,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
       {/* TEAMS */}
       {tab==="teams"&&(
         <div style={{height:"calc(var(--app-h) - env(safe-area-inset-top, 0px))"}}>
-          <TeamsTab user={user} onOpenTeam={g=>{setTeamDirect(false);setActiveGroup(g);setShowGroups(true);}} onOpenSub={(g,k)=>{setTeamDirect(true);setActiveGroup(g);if(k==="chat")setTeamChatOpen(true);else if(k==="cal")setTeamCalOpen(true);else if(k==="map")setGroupMapOpen(true);else setTeamTrophOpen(true);setShowGroups(true);}}/>
+          <TeamsTab refresh={teamsRefresh} user={user} onOpenTeam={g=>{setTeamDirect(false);setActiveGroup(g);setShowGroups(true);}} onOpenSub={(g,k)=>{setTeamDirect(true);setActiveGroup(g);if(k==="chat")setTeamChatOpen(true);else if(k==="cal")setTeamCalOpen(true);else if(k==="map")setGroupMapOpen(true);else setTeamTrophOpen(true);setShowGroups(true);}}/>
         </div>
       )}
       {/* PROFILE */}
