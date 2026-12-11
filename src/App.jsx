@@ -4418,6 +4418,34 @@ function EarnedBadges({user}){
   </div>;
 }
 
+function HomeRivals({rivals,onOpen}){
+  if(!rivals||!rivals.length)return null;
+  const nd=rivals.filter(r=>r.kind==='defend').length,nc=rivals.length-nd;
+  const sum=[nd?`${nd} to defend`:null,nc?`${nc} to chase`:null].filter(Boolean).join(" · ");
+  return(
+    <div style={{padding:"16px 0 0"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",padding:"0 16px",marginBottom:8}}><span style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase"}}>Rivals</span><span style={{fontSize:12,fontWeight:700,color:C.blue}}>{sum}</span></div>
+      <div style={{display:"flex",gap:10,overflowX:"auto",padding:"0 16px 14px",scrollbarWidth:"none",WebkitOverflowScrolling:"touch"}}>
+        {rivals.map(r=>{const chase=r.kind==='chase',col=chase?C.blue:C.yellow,bg=chase?"#EFF6FF":"#FFFBEB";return(
+          <button key={r.key} className="tap" onClick={()=>onOpen(r.stageId)} style={{flexShrink:0,width:268,background:"#fff",border:`1px solid ${C.border}`,borderRadius:18,padding:12,textAlign:"left",display:"flex",alignItems:"center",gap:12,boxShadow:"0 1px 2px rgba(0,0,0,0.04), 0 10px 28px -14px rgba(0,0,0,0.18)"}}>
+            <div style={{position:"relative",flexShrink:0}}>
+              <Avatar size={42} url={r.avatar}/>
+              <div style={{position:"absolute",right:-3,bottom:-3,width:20,height:20,borderRadius:"50%",background:"#fff",border:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 1px 3px rgba(0,0,0,0.12)"}}>
+                {chase?<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>:r.pos===1?<GoldCrown size={11}/>:<span style={{fontSize:9,fontWeight:800,color:C.yellow}}>P{r.pos}</span>}
+              </div>
+            </div>
+            <div style={{minWidth:0,flex:1}}>
+              <div style={{display:"inline-block",fontSize:10,fontWeight:800,letterSpacing:0.7,color:col,background:bg,borderRadius:6,padding:"2px 6px"}}>{chase?"CHASE":"DEFEND"}</div>
+              <div style={{fontSize:13,marginTop:4,lineHeight:1.25,color:C.text}}><b>{r.name}</b> is <b>{(r.gap/1000).toFixed(2)}s</b> {chase?"ahead of you":"behind you"}</div>
+              <div style={{fontSize:12,color:C.muted,marginTop:1,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>on {r.stageName}</div>
+            </div>
+            <Icon.ChevronRight size={15} color={C.mutedL}/>
+          </button>
+        );})}
+      </div>
+    </div>
+  );
+}
 function GoldCrown({size=20}){
   return <svg width={size} height={size*0.85} viewBox="0 0 24 20" style={{flexShrink:0}}><path d="M3 19l-1.5-10L7 13l5-9 5 9 5.5-4L20 19H3z" fill="#C9A227" stroke="#C9A227" strokeLinejoin="round" strokeWidth="1"/><rect x="3" y="17" width="17" height="2.6" rx="1" fill="#C9A227"/></svg>;
 }
@@ -13052,13 +13080,13 @@ const rivalStageKey=useMemo(()=>stages.filter(s=>s.time).map(s=>s.id).join(','),
 useEffect(()=>{
   if(!user||!rivalStageKey){setRivals([]);return;}
   const ids=rivalStageKey.split(',');
-  supabase.from('stage_times').select('stage_id,user_id,time_ms,profiles(display_name)').in('stage_id',ids).eq('ranked',true).then(({data})=>{
+  supabase.from('stage_times').select('stage_id,user_id,time_ms,profiles(display_name,avatar_url)').in('stage_id',ids).eq('ranked',true).then(({data})=>{
     if(!data)return;
     const byStage={};
     data.forEach(t=>{
       const st=(byStage[t.stage_id]=byStage[t.stage_id]||{});
       const cur=st[t.user_id];
-      if(!cur||t.time_ms<cur.time)st[t.user_id]={user_id:t.user_id,time:t.time_ms,name:(t.profiles&&t.profiles.display_name)||'Rider'};
+      if(!cur||t.time_ms<cur.time)st[t.user_id]={user_id:t.user_id,time:t.time_ms,name:(t.profiles&&t.profiles.display_name)||'Rider',avatar:(t.profiles&&t.profiles.avatar_url)||null};
     });
     const cards=[];
     Object.keys(byStage).forEach(stageId=>{
@@ -13073,8 +13101,8 @@ useEffect(()=>{
       const behind=idx<list.length-1?list[idx+1]:null;
       const aGap=ahead?me.time-ahead.time:Infinity;
       const bGap=behind?behind.time-me.time:Infinity;
-      if(aGap<=limit&&aGap<=bGap)cards.push({key:stageId+'a',kind:'chase',stageId,stageName:stage.name,name:ahead.name.split(' ')[0],gap:aGap});
-      else if(bGap<=limit)cards.push({key:stageId+'b',kind:'defend',stageId,stageName:stage.name,name:behind.name.split(' ')[0],gap:bGap,pos:idx+1});
+      if(aGap<=limit&&aGap<=bGap)cards.push({key:stageId+'a',kind:'chase',stageId,stageName:stage.name,name:ahead.name.split(' ')[0],avatar:ahead.avatar,gap:aGap});
+      else if(bGap<=limit)cards.push({key:stageId+'b',kind:'defend',stageId,stageName:stage.name,name:behind.name.split(' ')[0],avatar:behind.avatar,gap:bGap,pos:idx+1});
     });
     cards.sort((a,b)=>a.gap-b.gap);
     setRivals(cards.slice(0,3));
@@ -13463,7 +13491,8 @@ if(showBikeSetup)return(
               <button className="tap" onClick={dismissIosHint} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:9,padding:"8px 12px",color:C.text,fontSize:12,fontWeight:600}}>Got it</button>
             </div>
           )}
-          {rivals.length>0&&(
+          <HomeRivals rivals={rivals} onOpen={goToStage}/>
+          {false&&rivals.length>0&&(
             <div style={{padding:"16px 16px 0"}}>
               <div style={{fontSize:11,fontWeight:600,color:C.muted,letterSpacing:0.8,textTransform:"uppercase",marginBottom:8}}>Rivals</div>
               <div style={{border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden"}}>
