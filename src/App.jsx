@@ -7606,7 +7606,7 @@ function H2hScreen({user,onBack,onActivity,units,heightUnit,startId}){
   const fin=(list||[]).filter(c=>c.status==="finished");
   return(
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
-      {header("Head to head",<button className="tap" onClick={openPick} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Challenge</button>,onBack)}
+      {header("Head to head",<button className="tap newPill" onClick={openPick} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Challenge</button>,onBack)}
       <div style={{flex:1,overflowY:"auto",padding:"18px 16px"}}>
         {list===null?<div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>:list.length===0?(
           <div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}>
@@ -7800,7 +7800,7 @@ function FollowScreen({user,onBack,onChanged,startTab}){
   // ── followers / following
   const list=data?(tab==="Followers"?data.followers:data.following):[];
   const left=data?(tab==="Followers"?`${data.followers.length} follower${data.followers.length===1?"":"s"}`:`${data.following.length} following`):"";
-  const find=<button className="tap" onClick={()=>setView("find")} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Find</button>;
+  const find=<button className="tap newPill" onClick={()=>setView("find")} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Find</button>;
   return(
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
       {header("Followers",find,onBack)}
@@ -8143,9 +8143,9 @@ function GroupMapScreen({group,stages,user,units,onBack,onAddStages}){
       <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
         <button className="tap" onClick={onBack} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
         <div style={{fontSize:17,fontWeight:700,color:C.text,flex:1}}>{group.name} · Map</div>
-        {isCreator&&<button className="tap" onClick={onAddStages} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Add</button>}
+        {isCreator&&<button className="tap newPill" onClick={onAddStages} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Add</button>}
       </div>
-      <div style={{flex:1,position:"relative"}}>
+      <div style={{flex:1,position:"relative",display:"flex",flexDirection:"column",minHeight:0}}>
         {(groupStageIds===null||tm===null)?(
           <div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>
         ):groupStages.length===0?(
@@ -8156,11 +8156,11 @@ function GroupMapScreen({group,stages,user,units,onBack,onAddStages}){
           </div>
         ):(
           <>
-            <MapboxStyleMap center={groupStages[0].start} zoom={12} stages={groupStages} visibleIds={sel?shownStages.map(s=>String(s.id)):null} onStagePress={s=>{const names=riderIdsOf(s).map(memberName);alert(`${s.name}\n${formatDist(haversine(s.start,s.finish))}${names.length?`\nRidden by ${names.join(", ")}`:""}`);}}/>
-            {chipMembers.length>1&&<div style={{position:"absolute",top:12,left:0,right:0,zIndex:5,padding:"0 12px",display:"flex",gap:8,overflowX:"auto",scrollbarWidth:"none",pointerEvents:"none"}}>
-              {[{user_id:null},...chipMembers].map(m=>{const on=m.user_id===sel;return <button key={m.user_id||"all"} className="tap" onClick={()=>setRiderSel(m.user_id)} style={{pointerEvents:"auto",flexShrink:0,border:on?"none":`1px solid ${C.border}`,background:on?C.blue:"#fff",color:on?"#fff":C.text,borderRadius:999,padding:"7px 14px",fontSize:13,fontWeight:700,boxShadow:"0 1px 4px rgba(0,0,0,0.12)"}}>{m.user_id?chipName(m):"All"}</button>;})}
+            <div style={{flex:1,position:"relative"}}><MapboxStyleMap center={groupStages[0].start} zoom={12} stages={groupStages} visibleIds={sel?shownStages.map(s=>String(s.id)):null} onStagePress={s=>{const names=riderIdsOf(s).map(memberName);alert(`${s.name}\n${formatDist(haversine(s.start,s.finish))}${names.length?`\nRidden by ${names.join(", ")}`:""}`);}}/>
+            {chipMembers.length>1&&<div style={{position:"absolute",top:12,left:0,right:0,zIndex:5,padding:"0 12px",display:"flex",gap:8,overflowX:"auto",scrollbarWidth:"none",WebkitOverflowScrolling:"touch",touchAction:"pan-x"}}>
+              {[{user_id:null},...chipMembers].map(m=>{const on=m.user_id===sel;return <button key={m.user_id||"all"} className="tap" onClick={()=>setRiderSel(m.user_id)} style={{flexShrink:0,border:on?`1px solid ${C.text}`:`1px solid ${C.border}`,background:on?C.text:"#fff",color:on?"#fff":C.text,borderRadius:999,padding:"7px 14px",fontSize:13,fontWeight:700,boxShadow:"0 1px 4px rgba(0,0,0,0.12)"}}>{m.user_id?chipName(m):"All"}</button>;})}
             </div>}
-            <div style={{position:"absolute",left:12,right:12,bottom:24,zIndex:5,background:"#fff",borderRadius:16,padding:"14px 16px",boxShadow:"0 4px 18px rgba(0,0,0,0.16)",display:"flex",alignItems:"center",gap:14}}>
+            </div><div style={{flexShrink:0,background:"#fff",borderTop:`1px solid ${C.border}`,padding:"12px 16px calc(env(safe-area-inset-bottom, 0px) + 16px)",display:"flex",alignItems:"center",gap:14}}>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5}}>{selMember?`Ridden by ${chipName(selMember)}`:"Everywhere the team has ridden"}</div>
                 <div style={{marginTop:3}}><span style={{fontSize:22,fontWeight:800,color:C.text}}>{shownStages.length}</span><span style={{fontSize:13,color:C.muted,marginLeft:6}}>{shownStages.length===1?"stage":"stages"}{totalM>0?` · ${totalTxt}`:""}</span></div>
