@@ -5998,15 +5998,15 @@ function TeamInviteSheet({code,onClose,onOpenTeam}){
         <div style={{display:"flex",justifyContent:"center",padding:"10px 0 14px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div>
         {st==="ready"?(
           <>
-            <div style={{display:"inline-block",background:"#EFF4FF",color:C.blue,fontSize:11,fontWeight:800,letterSpacing:0.6,padding:"5px 10px",borderRadius:999}}>TEAM INVITE</div>
+            <div style={{display:"inline-block",background:"#EFF4FF",color:C.blue,fontSize:11,fontWeight:800,letterSpacing:0.6,padding:"5px 10px",borderRadius:999}}>{info.kind==="group"?"GROUP INVITE":"TEAM INVITE"}</div>
             <div style={{fontSize:26,fontWeight:800,color:C.text,marginTop:12,letterSpacing:-0.3}}>Join {info.name}?</div>
             <div style={{display:"flex",alignItems:"center",gap:12,margin:"16px 0 8px"}}>
               <div style={{display:"flex"}}>{(info.members||[]).slice(0,4).map((m,i)=><div key={i} style={{marginLeft:i?-10:0,border:"2px solid #fff",borderRadius:"50%",display:"flex"}}><Avatar size={44} url={m.avatar_url}/></div>)}</div>
-              <div style={{flex:1,fontSize:14,color:C.muted,lineHeight:1.35}}>{n} rider{n===1?"":"s"} so far. Your stage runs count towards the team's monthly total.</div>
+              <div style={{flex:1,fontSize:14,color:C.muted,lineHeight:1.35}}>{n} rider{n===1?"":"s"} so far.{info.kind==="group"?"":" Your stage runs count towards the team's monthly total."}</div>
             </div>
             <div style={{margin:"14px 0 18px",borderTop:`1px solid ${C.border}`}}/>
             <button className="tap" onClick={join} style={{width:"100%",background:C.blue,border:"none",borderRadius:14,padding:16,color:"#fff",fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",minHeight:52,fontFamily:"inherit"}}>
-              {busy?<span style={{width:18,height:18,border:"2.5px solid rgba(255,255,255,0.4)",borderTopColor:"#fff",borderRadius:"50%",display:"inline-block",animation:"gateSpin .7s linear infinite"}}/>:"Join team"}
+              {busy?<span style={{width:18,height:18,border:"2.5px solid rgba(255,255,255,0.4)",borderTopColor:"#fff",borderRadius:"50%",display:"inline-block",animation:"gateSpin .7s linear infinite"}}/>:(info.kind==="group"?"Join group":"Join team")}
             </button>
             {msg&&<div style={{fontSize:12,color:C.red,textAlign:"center",marginTop:10}}>{msg}</div>}
             <button className="tap" onClick={onClose} style={{width:"100%",background:"none",border:"none",padding:"14px 0 0",color:C.muted,fontSize:14,fontWeight:600,fontFamily:"inherit"}}>Not now</button>
@@ -12611,7 +12611,7 @@ function AuthScreen({onAuth,invited}){
         {invited&&(
           <div style={{background:"#EFF4FF",borderRadius:12,padding:"12px 14px",display:"flex",alignItems:"center",gap:10,marginBottom:18}}>
             <div style={{width:32,height:32,borderRadius:9,background:"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon.Users size={18} color={C.blue}/></div>
-            <div style={{fontSize:13,color:C.text,lineHeight:1.35,fontWeight:600}}>You've been invited to join a team. {mode==="login"?"Log in":"Sign up"} and you'll be asked to join.</div>
+            <div style={{fontSize:13,color:C.text,lineHeight:1.35,fontWeight:600}}>You've been invited to join a team or group. {mode==="login"?"Log in":"Sign up"} and you'll be asked to join.</div>
           </div>
         )}
         {mode==="reset"&&<div style={{marginBottom:22}}>
