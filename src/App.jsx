@@ -804,8 +804,8 @@ const STYLES=`
 // ── Toggle switch ─────────────────────────────────────────────────────────────
 function Toggle({value,onChange}){
   return(
-    <div onClick={()=>onChange(!value)} style={{width:46,height:26,borderRadius:13,background:value?C.blue:"#DDD",position:"relative",cursor:"pointer",transition:"background 0.2s",flexShrink:0}}>
-      <div style={{position:"absolute",top:3,left:value?22:3,width:20,height:20,borderRadius:"50%",background:"white",boxShadow:"0 1px 4px rgba(0,0,0,0.2)",transition:"left 0.2s"}}/>
+    <div onClick={()=>onChange(!value)} style={{width:46,height:26,boxSizing:"border-box",borderRadius:13,background:"rgba(250,250,248,0.95)",border:`2.5px solid ${value?C.blue:"#DADAD6"}`,boxShadow:"0 2px 8px rgba(0,0,0,0.06)",position:"relative",cursor:"pointer",transition:"border-color 0.2s",flexShrink:0}}>
+      <div style={{position:"absolute",top:0,left:value?20:0,width:21,height:21,borderRadius:"50%",background:"#F1F1ED",boxShadow:"0 1px 3px rgba(0,0,0,0.22)",transition:"left 0.2s"}}/>
     </div>
   );
 }
@@ -948,7 +948,7 @@ const handleAvatarUpload=async(e)=>{alert("handler fired");try{const file=e.targ
       <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,position:"sticky",top:0,zIndex:5,display:"flex",alignItems:"center",gap:12}}>
         <button className="tap" onClick={()=>{onSave(s);onBack();}} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
         <div style={{fontSize:17,fontWeight:700,color:C.text,flex:1}}>Settings</div>
-        <button className="tap" onClick={()=>{onSave(s);onBack();}} style={{background:C.blue,border:"none",borderRadius:8,padding:"6px 14px",color:"white",fontSize:13,fontWeight:600}}>Save</button>
+        <button className="tap" onClick={()=>{onSave(s);onBack();}} style={{background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,padding:"7px 14px",color:C.blue,fontSize:14,fontWeight:700,boxShadow:"0 2px 8px rgba(0,0,0,0.06)"}}>Save</button>
       </div>
 
       <div style={{padding:"20px 16px"}}>
