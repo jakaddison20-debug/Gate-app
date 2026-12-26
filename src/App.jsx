@@ -12416,8 +12416,8 @@ function NewPasswordScreen({onDone,onCancel,recovery}){
 }
 // ── Legal pages ───────────────────────────────────────────────────────────────
 const LEGAL_NAME="YOUR FULL NAME OR COMPANY";
-const LEGAL_EMAIL="YOUR CONTACT EMAIL";
-const LEGAL_UPDATED="10 November 2026";
+const LEGAL_EMAIL="rivlmtb@gmail.com";
+const LEGAL_UPDATED="26 December 2026";
 const LEGAL_DOCS={
   terms:{title:"Terms of use",short:"Riding is risky and you do it at your own risk. Times come from your phone's GPS and aren't guaranteed. Be decent to other riders. You can delete your account any time in Settings.",secs:[
     ["1. About Rivl",[`Rivl is a GPS timing app for mountain bikers, run by ${LEGAL_NAME}. By creating an account you agree to these terms.`]],
