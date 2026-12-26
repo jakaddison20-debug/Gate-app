@@ -5998,15 +5998,15 @@ function TeamInviteSheet({code,onClose,onOpenTeam}){
         <div style={{display:"flex",justifyContent:"center",padding:"10px 0 14px"}}><div style={{width:36,height:4,borderRadius:2,background:"#E0E0E0"}}/></div>
         {st==="ready"?(
           <>
-            <div style={{display:"inline-block",background:"#EFF4FF",color:C.blue,fontSize:11,fontWeight:800,letterSpacing:0.6,padding:"5px 10px",borderRadius:999}}>TEAM INVITE</div>
+            <div style={{display:"inline-block",background:"#EFF4FF",color:C.blue,fontSize:11,fontWeight:800,letterSpacing:0.6,padding:"5px 10px",borderRadius:999}}>{info.kind==="group"?"GROUP INVITE":"TEAM INVITE"}</div>
             <div style={{fontSize:26,fontWeight:800,color:C.text,marginTop:12,letterSpacing:-0.3}}>Join {info.name}?</div>
             <div style={{display:"flex",alignItems:"center",gap:12,margin:"16px 0 8px"}}>
               <div style={{display:"flex"}}>{(info.members||[]).slice(0,4).map((m,i)=><div key={i} style={{marginLeft:i?-10:0,border:"2px solid #fff",borderRadius:"50%",display:"flex"}}><Avatar size={44} url={m.avatar_url}/></div>)}</div>
-              <div style={{flex:1,fontSize:14,color:C.muted,lineHeight:1.35}}>{n} rider{n===1?"":"s"} so far. Your stage runs count towards the team's monthly total.</div>
+              <div style={{flex:1,fontSize:14,color:C.muted,lineHeight:1.35}}>{n} rider{n===1?"":"s"} so far.{info.kind==="group"?"":" Your stage runs count towards the team's monthly total."}</div>
             </div>
             <div style={{margin:"14px 0 18px",borderTop:`1px solid ${C.border}`}}/>
             <button className="tap" onClick={join} style={{width:"100%",background:C.blue,border:"none",borderRadius:14,padding:16,color:"#fff",fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",minHeight:52,fontFamily:"inherit"}}>
-              {busy?<span style={{width:18,height:18,border:"2.5px solid rgba(255,255,255,0.4)",borderTopColor:"#fff",borderRadius:"50%",display:"inline-block",animation:"gateSpin .7s linear infinite"}}/>:"Join team"}
+              {busy?<span style={{width:18,height:18,border:"2.5px solid rgba(255,255,255,0.4)",borderTopColor:"#fff",borderRadius:"50%",display:"inline-block",animation:"gateSpin .7s linear infinite"}}/>:(info.kind==="group"?"Join group":"Join team")}
             </button>
             {msg&&<div style={{fontSize:12,color:C.red,textAlign:"center",marginTop:10}}>{msg}</div>}
             <button className="tap" onClick={onClose} style={{width:"100%",background:"none",border:"none",padding:"14px 0 0",color:C.muted,fontSize:14,fontWeight:600,fontFamily:"inherit"}}>Not now</button>
@@ -7606,7 +7606,7 @@ function H2hScreen({user,onBack,onActivity,units,heightUnit,startId}){
   const fin=(list||[]).filter(c=>c.status==="finished");
   return(
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
-      {header("Head to head",<button className="tap" onClick={openPick} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Challenge</button>,onBack)}
+      {header("Head to head",<button className="tap newPill" onClick={openPick} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Challenge</button>,onBack)}
       <div style={{flex:1,overflowY:"auto",padding:"18px 16px"}}>
         {list===null?<div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>:list.length===0?(
           <div style={{textAlign:"center",padding:"48px 20px",color:C.muted}}>
@@ -7800,7 +7800,7 @@ function FollowScreen({user,onBack,onChanged,startTab}){
   // ── followers / following
   const list=data?(tab==="Followers"?data.followers:data.following):[];
   const left=data?(tab==="Followers"?`${data.followers.length} follower${data.followers.length===1?"":"s"}`:`${data.following.length} following`):"";
-  const find=<button className="tap" onClick={()=>setView("find")} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Find</button>;
+  const find=<button className="tap newPill" onClick={()=>setView("find")} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Find</button>;
   return(
     <div style={{height:"100%",display:"flex",flexDirection:"column",background:"#fff"}}>
       {header("Followers",find,onBack)}
@@ -8143,9 +8143,9 @@ function GroupMapScreen({group,stages,user,units,onBack,onAddStages}){
       <div style={{padding:"16px 16px 12px",background:"white",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",gap:12,flexShrink:0}}>
         <button className="tap" onClick={onBack} style={{background:"none",border:"none",color:C.blue,fontSize:14,fontWeight:600}}>← Back</button>
         <div style={{fontSize:17,fontWeight:700,color:C.text,flex:1}}>{group.name} · Map</div>
-        {isCreator&&<button className="tap" onClick={onAddStages} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Add</button>}
+        {isCreator&&<button className="tap newPill" onClick={onAddStages} style={{display:"flex",alignItems:"center",gap:6,background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"7px 12px",color:C.blue,fontSize:13,fontWeight:600}}><Icon.Plus size={14} color={C.blue}/>Add</button>}
       </div>
-      <div style={{flex:1,position:"relative"}}>
+      <div style={{flex:1,position:"relative",display:"flex",flexDirection:"column",minHeight:0}}>
         {(groupStageIds===null||tm===null)?(
           <div style={{padding:40,textAlign:"center",color:C.muted,fontSize:13}}>Loading…</div>
         ):groupStages.length===0?(
@@ -8156,11 +8156,11 @@ function GroupMapScreen({group,stages,user,units,onBack,onAddStages}){
           </div>
         ):(
           <>
-            <MapboxStyleMap center={groupStages[0].start} zoom={12} stages={groupStages} visibleIds={sel?shownStages.map(s=>String(s.id)):null} onStagePress={s=>{const names=riderIdsOf(s).map(memberName);alert(`${s.name}\n${formatDist(haversine(s.start,s.finish))}${names.length?`\nRidden by ${names.join(", ")}`:""}`);}}/>
-            {chipMembers.length>1&&<div style={{position:"absolute",top:12,left:0,right:0,zIndex:5,padding:"0 12px",display:"flex",gap:8,overflowX:"auto",scrollbarWidth:"none",pointerEvents:"none"}}>
-              {[{user_id:null},...chipMembers].map(m=>{const on=m.user_id===sel;return <button key={m.user_id||"all"} className="tap" onClick={()=>setRiderSel(m.user_id)} style={{pointerEvents:"auto",flexShrink:0,border:on?"none":`1px solid ${C.border}`,background:on?C.blue:"#fff",color:on?"#fff":C.text,borderRadius:999,padding:"7px 14px",fontSize:13,fontWeight:700,boxShadow:"0 1px 4px rgba(0,0,0,0.12)"}}>{m.user_id?chipName(m):"All"}</button>;})}
+            <div style={{flex:1,position:"relative"}}><MapboxStyleMap center={groupStages[0].start} zoom={12} stages={groupStages} visibleIds={sel?shownStages.map(s=>String(s.id)):null} onStagePress={s=>{const names=riderIdsOf(s).map(memberName);alert(`${s.name}\n${formatDist(haversine(s.start,s.finish))}${names.length?`\nRidden by ${names.join(", ")}`:""}`);}}/>
+            {chipMembers.length>1&&<div style={{position:"absolute",top:12,left:0,right:0,zIndex:5,padding:"0 12px",display:"flex",gap:8,overflowX:"auto",scrollbarWidth:"none",WebkitOverflowScrolling:"touch",touchAction:"pan-x"}}>
+              {[{user_id:null},...chipMembers].map(m=>{const on=m.user_id===sel;return <button key={m.user_id||"all"} className="tap" onClick={()=>setRiderSel(m.user_id)} style={{flexShrink:0,border:on?`1px solid ${C.text}`:`1px solid ${C.border}`,background:on?C.text:"#fff",color:on?"#fff":C.text,borderRadius:999,padding:"7px 14px",fontSize:13,fontWeight:700,boxShadow:"0 1px 4px rgba(0,0,0,0.12)"}}>{m.user_id?chipName(m):"All"}</button>;})}
             </div>}
-            <div style={{position:"absolute",left:12,right:12,bottom:24,zIndex:5,background:"#fff",borderRadius:16,padding:"14px 16px",boxShadow:"0 4px 18px rgba(0,0,0,0.16)",display:"flex",alignItems:"center",gap:14}}>
+            </div><div style={{flexShrink:0,background:"#fff",borderTop:`1px solid ${C.border}`,padding:"12px 16px calc(env(safe-area-inset-bottom, 0px) + 16px)",display:"flex",alignItems:"center",gap:14}}>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{fontSize:11,fontWeight:600,color:C.muted,textTransform:"uppercase",letterSpacing:0.5}}>{selMember?`Ridden by ${chipName(selMember)}`:"Everywhere the team has ridden"}</div>
                 <div style={{marginTop:3}}><span style={{fontSize:22,fontWeight:800,color:C.text}}>{shownStages.length}</span><span style={{fontSize:13,color:C.muted,marginLeft:6}}>{shownStages.length===1?"stage":"stages"}{totalM>0?` · ${totalTxt}`:""}</span></div>
@@ -12611,7 +12611,7 @@ function AuthScreen({onAuth,invited}){
         {invited&&(
           <div style={{background:"#EFF4FF",borderRadius:12,padding:"12px 14px",display:"flex",alignItems:"center",gap:10,marginBottom:18}}>
             <div style={{width:32,height:32,borderRadius:9,background:"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon.Users size={18} color={C.blue}/></div>
-            <div style={{fontSize:13,color:C.text,lineHeight:1.35,fontWeight:600}}>You've been invited to join a team. {mode==="login"?"Log in":"Sign up"} and you'll be asked to join.</div>
+            <div style={{fontSize:13,color:C.text,lineHeight:1.35,fontWeight:600}}>You've been invited to join a team or group. {mode==="login"?"Log in":"Sign up"} and you'll be asked to join.</div>
           </div>
         )}
         {mode==="reset"&&<div style={{marginBottom:22}}>
