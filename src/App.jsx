@@ -13926,7 +13926,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
           </div>
                 {coursesFilter==="stages"&&popularStages.length>0&&(
             <div style={{padding:"22px 0 0"}}>
-              <div style={{margin:"0 16px 10px"}}><span style={{fontSize:12,fontWeight:700,color:C.text,letterSpacing:0.2}}>Popular near you</span><span style={{fontSize:11,color:"#9A9A98"}}> · most rides this month</span></div>
+              <div style={{margin:"0 16px 10px"}}><span style={{fontSize:12,fontWeight:700,color:C.text,letterSpacing:0.2}}>Popular near you</span></div>
               <div style={{display:"flex",gap:12,overflowX:"auto",padding:"2px 16px 4px"}}>
                 {popularStages.map((s,i)=><PopularStageCard key={s.id} stage={s} rank={i+1} rides={stageRides[s.id]||0} units={settings.units} onPress={st=>{setSelectedStage(st);setMapCenter({lat:st.start.lat,lng:st.start.lng});setZoom(15);setTab("map");}}/>)}
               </div>
