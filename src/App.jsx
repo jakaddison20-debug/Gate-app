@@ -317,6 +317,22 @@ function GhostPicker({stage,user,lb,myAttempts,goalMs,onPick,onClose}){
     </div>
   );
 }
+// Race Stage: no picking. You race your PB (or the record if you've never ridden it), and the finish compares the rest.
+async function autoRace(stage,user,board,myRanked,goalMs){
+  const trace=uid=>Promise.race([loadBestTrace(stage.id,uid),new Promise(r=>setTimeout(()=>r(null),2500))]);
+  const all=board||[];
+  const i=all.findIndex(e=>e.user_id===user.id),me=i>=0?all[i]:null,rec=all[0]||null;
+  const times=(myRanked||[]).map(a=>a.time_ms);if(me)times.push(me.time);if(!times.length&&stage.time)times.push(stage.time);
+  const pbMs=times.length?Math.min(...times):null;
+  let riv=i>0?all[i-1]:all.find(e=>e.user_id!==user.id)||null;
+  if(riv&&rec&&riv.user_id===rec.user_id)riv=i>=0?all[i+1]||null:all[1]||null;
+  let g=null;
+  if(pbMs!=null){const tr=await trace(user.id);g={kind:"pb",who:"Your PB",ini:"PB",ms:pbMs,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+  else if(rec){const tr=await trace(rec.user_id);g={kind:"rec",who:rec.name,ini:initials(rec.name),ms:rec.time,srcMs:tr?tr.time_ms:null,points:tr?tr.points:null};}
+  if(g)g.cmp={rec:rec?rec.time:null,goal:goalMs||null,riv:riv?{name:riv.name,ms:riv.time}:null};
+  return g;
+}
+
 // Goal card on the stage page
 function StageGoalCard({stage,user,lb,myAttempts,onGoal}){
   const [goal,setGoal]=useState(undefined); // undefined = loading, null = none
@@ -3545,6 +3561,12 @@ const [myAttempts,setMyAttempts]=useState([]);
 const myRanked=useMemo(()=>myAttempts.filter(a=>a.ranked!==false),[myAttempts]); // estimated runs stay out of PBs, goals and stats
 const [ghostPick,setGhostPick]=useState(false);
 const [goalMs,setGoalMs]=useState(null);
+const startingRef=useRef(false);
+const startRace=async()=>{
+  if(startingRef.current)return;startingRef.current=true;
+  const g=user?await autoRace(stage,user,lbAll&&lbAll.length?lbAll:lb,myRanked,goalMs):null;
+  startingRef.current=false;onRace(g);
+};
 const runCond=useRunConditions(stage,myAttempts);
 const [editingName,setEditingName]=useState(false);
 const [nameVal,setNameVal]=useState(stage.name);
@@ -3668,7 +3690,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 </div>
 
     
-            <div style={{padding:"14px 16px 0"}}><button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",height:50,background:"#EAF0FE",border:`1.5px solid ${C.blue}`,borderRadius:14,color:C.blue,fontSize:16,fontWeight:700,fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:9}}><Icon.Flag size={18} color={C.blue}/>Race Stage</button></div>
+            <div style={{padding:"14px 16px 0"}}><button className="tap" onClick={startRace} style={{width:"100%",height:50,background:"#EAF0FE",border:`1.5px solid ${C.blue}`,borderRadius:14,color:C.blue,fontSize:16,fontWeight:700,fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:9}}><Icon.Flag size={18} color={C.blue}/>Race Stage</button></div>
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
             {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myRanked} onGoal={setGoalMs}/>}
@@ -10820,6 +10842,62 @@ async function sharePbImage(d){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='rivl-pb.png';a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
+const ARM_MAX_M=50; // further than this from the start gate and you can't arm yet
+function PreArmDistance({d,close,far}){
+  const col=close?C.red:far?C.text:d==null?C.muted:C.green;
+  const x=d==null||d>=100?0:100-d;
+  const tick=(left,t)=><span style={{position:"absolute",left,transform:"translateX(-50%)",whiteSpace:"nowrap"}}>{t}</span>;
+  return(
+    <div style={{width:"100%",maxWidth:340,marginBottom:24}}>
+      <div style={{fontSize:96,fontWeight:800,letterSpacing:-3,lineHeight:1.1,color:col,fontVariantNumeric:"tabular-nums"}}>{d==null?"—":d<1000?d:(d/1000).toFixed(1)}<span style={{fontSize:34,fontWeight:700,letterSpacing:0,marginLeft:6}}>{d!=null&&d>=1000?"km":"m"}</span></div>
+      <div style={{fontSize:20,fontWeight:700,height:26,marginTop:4,color:col}}>{d==null?"Finding you…":close?"Too close":far?"Too far away":""}</div>
+      <div style={{position:"relative",height:8,borderRadius:4,background:"#E9E9E7",margin:"22px 10px 0"}}>
+        <div style={{position:"absolute",left:"50%",width:"30%",top:0,bottom:0,background:"#15803D55"}}/>
+        <div style={{position:"absolute",left:"80%",right:0,top:0,bottom:0,background:"#DC262655",borderRadius:"0 4px 4px 0"}}/>
+        <div style={{position:"absolute",right:-3,top:-10,width:5,height:28,borderRadius:3,background:C.text}}/>
+        {d!=null&&<div style={{position:"absolute",left:`${x}%`,top:-7,width:22,height:22,marginLeft:-11,boxSizing:"border-box",borderRadius:"50%",background:col,border:"3.5px solid #fff",boxShadow:"0 1px 5px rgba(0,0,0,0.3)",transition:"left 0.6s linear"}}/>}
+      </div>
+      <div style={{position:"relative",height:16,margin:"12px 10px 0",fontSize:11,color:C.muted}}>{tick("50%","50 m")}{tick("80%","20 m")}{tick("100%","Start")}</div>
+    </div>
+  );
+}
+// Finish: how you did against the record, your goal and a rival, then the gap along the stage
+function HowYouDid({gh,total,gaps}){
+  const c=gh.cmp;
+  const circle=(bg,ring,content)=><div style={{width:36,height:36,borderRadius:"50%",background:bg,boxShadow:ring?`0 0 0 3px ${ring}`:"none",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:12,fontWeight:800,margin:"0 auto 8px"}}>{content}</div>;
+  const tiles=[];
+  if(c.rec!=null)tiles.push({k:"Record",ms:c.rec,icon:circle(GHOST_LOOK.rec.col,GHOST_LOOK.rec.ring,<GoldCrown size={18}/>)});
+  if(c.goal!=null)tiles.push({k:"Goal",ms:c.goal,icon:circle("#F3F0FF",null,<TargetIcon size={22}/>)});
+  if(c.riv)tiles.push({k:String(c.riv.name).split(" ")[0],ms:c.riv.ms,icon:circle(GHOST_LOOK.riv.col,null,initials(c.riv.name))});
+  const g=(gaps||[]).filter(x=>x.a>15);
+  let chart=null;
+  if(g.length>=4){
+    const W=350,H=70,maxA=g[g.length-1].a||1,maxG=Math.max(1000,...g.map(x=>Math.abs(x.g)));
+    const pts=g.map(x=>`${(x.a/maxA*W).toFixed(1)},${(H/2+x.g/maxG*(H/2-4)).toFixed(1)}`).join(" ");
+    chart=<>
+      <div style={{fontSize:13,fontWeight:600,color:C.text,margin:"16px 0 6px"}}>Gap to {gh.kind==="pb"?"your PB":"the record"} along the stage</div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block"}}><line x1="0" y1={H/2} x2={W} y2={H/2} stroke="#E6E6E6" strokeWidth="1.5" strokeDasharray="4 4"/><polyline points={pts} fill="none" stroke={total<gh.ms?C.green:C.red} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      <div style={{display:"flex",justifyContent:"space-between",fontSize:10.5,color:"#9A9A98",marginTop:2}}><span>Start</span><span>ahead ↑ · behind ↓</span><span>Finish</span></div>
+    </>;
+  }
+  return(
+    <div style={{marginBottom:14}}>
+      {tiles.length>0&&<>
+        <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:10}}>How you did</div>
+        <div style={{display:"grid",gridTemplateColumns:`repeat(${tiles.length},1fr)`,border:`1px solid ${C.border}`,borderRadius:16}}>
+          {tiles.map((t,i)=>{const d=total-t.ms;return(
+            <div key={i} style={{padding:"14px 6px",textAlign:"center",minWidth:0,borderLeft:i?`1px solid ${C.border}`:"none"}}>
+              {t.icon}
+              <div style={{fontSize:12,fontWeight:700,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.k}</div>
+              <div style={{fontSize:17,fontWeight:800,color:d<0?C.green:C.red,marginTop:4,fontVariantNumeric:"tabular-nums"}}>{raceDelta(d)}</div>
+              <div style={{fontSize:11,color:C.muted,marginTop:2,fontVariantNumeric:"tabular-nums"}}>{formatTime(t.ms)}</div>
+            </div>);})}
+        </div>
+      </>}
+      {chart}
+    </div>
+  );
+}
 function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,liveChallenges,addedRuns,savedCid}){
   const [sharing,setSharing]=useState(false);
   const total=splits.reduce((a,s)=>a+s.time,0);
@@ -10830,47 +10908,47 @@ function RaceComplete({base,course,splits,courseStages,totalStages,onSave,user,l
   const est=splits.some(s=>s.est);
   const kind=est?'est':anyRecord?'record':(delta!==null&&delta<0?'pb':null);
   const col=est||delta===null?C.text:(delta<0?C.green:C.red);
+  const cmp=gh&&!est?gh.cmp||null:null; // record / goal / rival tiles
   const dist=formatDist(courseStages.reduce((a,s)=>a+haversine(s.start,s.finish),0));
   
   return(
     <div style={{position:"fixed",inset:0,background:"#fff",zIndex:100,display:"flex",flexDirection:"column"}}>
-      <div style={{padding:`${kind?56:92}px 20px 24px`,textAlign:"center"}}>
+      <div style={{padding:`${kind?44:72}px 20px 18px`,textAlign:"center"}}>
         <RaceBadge kind={kind}/>
         <div style={{fontSize:28,fontWeight:800,color:C.text,marginBottom:4}}>{course.name}</div>
         <div style={{fontSize:14,color:C.muted}}>Race complete · {totalStages} stage{totalStages===1?"":"s"}</div>
       </div>
-      <div style={{padding:"24px 20px 0",textAlign:"center",borderTop:`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`}}>
+      <div style={{padding:"18px 20px 0",textAlign:"center",borderTop:`1px solid ${C.border}`,borderBottom:`1px solid ${C.border}`}}>
         <div style={{fontSize:12,color:C.muted,fontWeight:600,letterSpacing:1,marginBottom:6}}>TOTAL TIME</div>
         <div style={{fontSize:52,fontWeight:800,color:col,fontVariantNumeric:"tabular-nums",lineHeight:1.1}}>{formatTime(total)}</div>
         {est?<NotRankedPill/>:gh?<RaceDeltaPill delta={total-gh.ms} vs={`vs ${gh.kind==="goal"?"your goal":gh.kind==="pb"?"your best":gh.who} ${formatTime(gh.ms)}`}/>:<RaceDeltaPill delta={delta} vs={prevTotal===null?"First run on this course":`vs your best ${formatTime(prevTotal)}`}/>}
-        {gh&&!est&&<GhostResult gh={gh} total={total} gaps={splits[0]&&splits[0].ghostGaps}/>}
-        <div style={{fontSize:13,color:C.muted,margin:"14px 0 20px"}}>{dist} timed</div>
+        <div style={{fontSize:13,color:C.muted,margin:"10px 0 14px"}}>{dist} timed</div>
       </div>
-      <div style={{flex:1,overflowY:"auto",padding:"16px 20px"}}>
+      <div style={{flex:1,minHeight:0,overflowY:"auto",padding:"14px 20px"}}>
+        {cmp&&<HowYouDid gh={gh} total={total} gaps={splits[0]&&splits[0].ghostGaps}/>}
         {splits.length===1&&<AirCard air={splits[0].air}/>}
         {est&&<EstNotice ms={splits.reduce((a,s)=>a+(s.offMs||0),0)}/>}
-        <div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Stage Breakdown</div>
-        {splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} est={!!s.est} out={stageOutcome(base,s.stageId,s.time)}/>)}
+        {!cmp&&<div style={{fontSize:13,fontWeight:600,color:C.text,marginBottom:12}}>Stage Breakdown</div>}
+        {!cmp&&splits.map((s,i)=><RaceRow key={i} i={i} name={s.name} time={s.time} est={!!s.est} out={stageOutcome(base,s.stageId,s.time)}/>)}
       </div>
       <SavedOnPhoneBox cid={savedCid||(totalStages===1&&splits[0]?splits[0].cid:null)} style={{margin:"0 20px 12px"}}/>
       <H2hSaveStrip live={liveChallenges} count={addedRuns}/>
-      {!est&&totalStages===1&&delta!==null&&delta<0?<div style={{padding:"16px 20px 36px",display:"flex",gap:10}}>
-        <button className="tap" disabled={sharing} onClick={async()=>{
+      <div style={{padding:"12px 20px calc(env(safe-area-inset-bottom,0px) + 30px)",display:"flex",gap:10}}>
+        {!est&&totalStages===1&&delta!==null&&delta<0&&<button className="tap" disabled={sharing} onClick={async()=>{
           setSharing(true);
           try{
             const st=courseStages[0]||{};
             await sharePbImage({name:splits[0].name,diff:st.difficulty||"blue",len:stageLengthM(st),line:st.line_coords||st.lineCoords||null,start:st.start,finish:st.finish,time:total,prev:prevTotal,date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'})});
           }catch(e){console.log('share failed',e);}
           setSharing(false);
-        }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700}}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making image…":"Share"}
-        </button>
-        <button className="tap" onClick={onSave} style={{flex:1,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,color:C.text,fontSize:14,fontWeight:700}}>Done</button>
-      </div>:<RaceNextBtn onClick={onSave}>Done</RaceNextBtn>}
+        }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:7,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:14,height:54,color:C.text,fontSize:17,fontWeight:700}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making image…":"Share"}
+        </button>}
+        <button className="tap" onClick={onSave} style={{flex:1,height:54,background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:14,color:C.text,fontSize:17,fontWeight:700}}>Save</button>
+      </div>
     </div>
   );
 }
-
 // "Add to current challenge" on the arm screen: each rider opts a run in themselves
 function AddToChallengeBtn({list,ids,onToggle}){
   if(!list||list.length===0)return null;
@@ -10924,7 +11002,7 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   const savedProgress=(()=>{try{const s=JSON.parse(localStorage.getItem(progressKey));if(s&&Date.now()-s.savedAt<12*3600*1000)return s;}catch(e){}return null;})();
 
   const [stageIndex,setStageIndex]=useState(savedProgress?savedProgress.stageIndex:0);
-  const [phase,setPhase]=useState(savedProgress?"transfer":"modeIntro"); // modeIntro | transfer | countdown | racing | split | done
+  const [phase,setPhase]=useState(savedProgress||(course.mode==="race"&&course.stageIds.length===1&&!course.day_no)?"transfer":"modeIntro"); // modeIntro | transfer | countdown | racing | split | done
   const [countdown,setCountdown]=useState(3);
   const [timerMs,setTimerMs]=useState(0);
   const timerMsRef=useRef(0);
@@ -10978,6 +11056,20 @@ function RaceScreen({course,stages,user,onFinish,onActivity,liveChallenges}){
   },[stageIndex,splits,bestPerStage,runCount,phase]);
 
   const quitRace=()=>{try{localStorage.removeItem(progressKey);localStorage.removeItem(dayKey);}catch(e){}onFinish();};
+  // live distance to the start gate, before arming
+  const [preD,setPreD]=useState(null); // {d,acc}
+  useEffect(()=>{
+    setPreD(null);
+    if(phase!=="transfer"||armed||!navigator.geolocation||!currentStage||!currentStage.start)return;
+    const id=navigator.geolocation.watchPosition(pos=>{
+      const{latitude:lat,longitude:lng,accuracy:acc}=pos.coords;
+      setGpsAcc(acc);setPreD({d:Math.round(haversine({lat,lng},currentStage.start)),acc});
+    },err=>console.log(err),{enableHighAccuracy:true,maximumAge:0,timeout:10000});
+    return()=>navigator.geolocation.clearWatch(id);
+  },[phase,stageIndex,armed]);
+  const armClose=!!preD&&preD.d<START_ARM_MIN_M;
+  const armFar=!!preD&&preD.d>ARM_MAX_M&&preD.acc<=30; // rough GPS never locks you out
+  const armBlock=armClose||armFar;
   // ── Race day: record the ride between stages (distance, climbing, time)
   const dayRef=useRef((()=>{if(!savedProgress)return null;try{return JSON.parse(localStorage.getItem(dayKey))||null;}catch(e){return null;}})());
   const [legView,setLegView]=useState(null); // {dist,climb,ms} shown on the transfer screen
@@ -11431,23 +11523,20 @@ setStageIndex(0);setSplits([]);setPhase("transfer");setArmed(false);
           {courseStages.map((_,i)=><div key={i} style={{flex:1,height:4,borderRadius:2,background:i<stageIndex?"#16A34A":i===stageIndex?"white":"rgba(255,255,255,0.2)"}}/>)}
         </div>
         <div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"32px 24px",textAlign:"center"}}>
-{!isPractice&&legView&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,width:"100%",maxWidth:360,marginBottom:24}}>
+{totalStages>1&&!isPractice&&legView&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,width:"100%",maxWidth:360,marginBottom:24}}>
   {[["Transfer",formatDist(legView.dist)],["Climb",legView.climb==null?"—":`${Math.round(legView.climb)} m`],["Time",fmtLeg(legView.ms)]].map(([l,v])=><div key={l} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"10px 12px",textAlign:"left"}}><div style={{fontSize:11,color:C.muted,fontWeight:600,letterSpacing:0.4,textTransform:"uppercase"}}>{l}</div><div style={{fontSize:18,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums",marginTop:2}}>{v}</div></div>)}
 </div>}
 {!armed?(
 <>
-<div style={{width:100,height:100,borderRadius:"50%",background:`${C.muted}20`,border:`3px solid ${C.muted}`,display:"flex",alignItems:"center",justifyContent:"center",marginBottom:20}}>
-<Icon.Location size={40} color={C.muted}/>
-</div>
-<div style={{fontSize:20,fontWeight:700,color:C.text,marginBottom:8}}>{stageIndex===0?`Head to Stage 1`:`Transfer to Stage ${stageIndex+1}`}</div>
-<div style={{fontSize:14,color:C.muted,marginBottom:20,maxWidth:260}}>Gate detection is off. Tap below once you're ready — the app will start watching for the start gate.</div>
+<PreArmDistance d={preD?preD.d:null} close={armClose} far={armFar}/>
 <GpsPill acc={gpsAcc}/>
 {cancelToast&&<div style={{position:"fixed",top:"calc(env(safe-area-inset-top, 0px) + 16px)",left:16,right:16,zIndex:200,background:"#1A1A1A",borderRadius:14,padding:"12px 16px",textAlign:"left",boxShadow:"0 8px 24px rgba(0,0,0,0.25)"}}><div style={{fontSize:14,fontWeight:700,color:"#fff"}}>Run cancelled</div><div style={{fontSize:12,color:"rgba(255,255,255,0.6)",marginTop:2}}>Nothing was saved</div></div>}
 {legView&&legView.stop&&legView.stop.d<=50?<FeedStopNudge stop={legView.stop} stageNo={stageIndex+1} onEaten={()=>{stopDone(legView.stop.i);ateNow();}} onLater={()=>stopDone(legView.stop.i)}/>:eatDue&&<GelReminder stageNo={stageIndex+1} onEaten={ateNow}/>}
 {legView&&legView.stop&&legView.stop.d>50&&<div style={{display:"flex",alignItems:"center",gap:10,width:"100%",maxWidth:360,margin:"-12px 0 24px",border:`1px solid ${C.border}`,borderRadius:14,padding:"11px 12px",textAlign:"left"}}><div style={{width:32,height:32,borderRadius:10,background:"#FFF8E7",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><GEL_ICON size={18}/></div><div><div style={{fontSize:13.5,fontWeight:700,color:C.text}}>Feed stop on the way</div><div style={{fontSize:12.5,color:C.muted}}>{legView.stop.name} · {formatDist(legView.stop.d)} ahead</div></div></div>}
 {!isPractice&&<AddToChallengeBtn list={liveChallenges} ids={addedIds} onToggle={toggleChallenge}/>}
 {airAsk&&<AirAskSheet onYes={()=>{setAirAsk(false);airAnswer(true).then(tryArm);}} onNo={()=>{setAirAsk(false);airAnswer(false);tryArm();}}/>}
-<button className="tap" onClick={tryArm} style={{background:C.blue,border:"none",borderRadius:14,padding:"14px 28px",color:"#fff",fontSize:15,fontWeight:700}}>Arm Start Gate</button>
+<button className="tap" disabled={armBlock} onClick={tryArm} style={{width:"100%",maxWidth:340,height:54,background:armBlock?"#EFEFED":C.blue,border:"none",borderRadius:14,color:armBlock?"#9A9A98":"#fff",fontSize:16,fontWeight:700}}>Arm Start Gate</button>
+{totalStages===1&&course.ghost&&<div style={{fontSize:12.5,color:C.muted,marginTop:12,fontVariantNumeric:"tabular-nums"}}>Racing {ghostShort(course.ghost)} · {formatTime(course.ghost.ms)}</div>}
 </>
 ):(
 <>
