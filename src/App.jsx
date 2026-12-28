@@ -1208,6 +1208,14 @@ map.current.addImage('stage-pin',ctx.getImageData(0,0,24,24));
   const visKey=visibleIds?visibleIds.join('|'):null;
   useEffect(()=>{diffFilterRef.current=diffFilter;visibleIdsRef.current=visibleIds;applyDiffFilter(diffFilter);},[diffFilter,visKey]);
   useEffect(()=>{if(map.current&&flyToTrigger)map.current.flyTo({center:[center.lng,center.lat],zoom:zoom,essential:true});},[flyToTrigger]);
+  // keep the map filling its box: coming back from another screen it can be created before the page has its full size
+  useEffect(()=>{
+    const el=mapContainer.current;
+    if(!el||typeof ResizeObserver==="undefined")return;
+    const ro=new ResizeObserver(()=>{if(map.current)map.current.resize();});
+    ro.observe(el);
+    return()=>ro.disconnect();
+  },[]);
 
   useEffect(()=>{
     if(!userMarkerRef.current||!userPos)return;
@@ -5027,9 +5035,11 @@ function TeamTabCard({group,onOpen,onSub}){
     </div>
   );
 }
+let teamsMode="teams"; // remembers Teams or Groups, so going back from a group lands on the Groups list
 function TeamsTab({user,onOpenTeam,onOpenSub,refresh}){
   const [groups,setGroups]=useState(null);
-  const [mode,setMode]=useState("teams");
+  const [mode,setModeState]=useState(teamsMode);
+  const setMode=v=>{teamsMode=v;setModeState(v);};
   const [view,setView]=useState("list");
   const load=()=>{
     supabase.rpc("my_teams").then(({data,error})=>{
@@ -13916,7 +13926,7 @@ onRename={(id,newName)=>{setStages(prev=>prev.map(s=>s.id===id?{...s,name:newNam
           </div>
                 {coursesFilter==="stages"&&popularStages.length>0&&(
             <div style={{padding:"22px 0 0"}}>
-              <div style={{margin:"0 16px 10px"}}><span style={{fontSize:12,fontWeight:700,color:C.text,letterSpacing:0.2}}>Popular near you</span><span style={{fontSize:11,color:"#9A9A98"}}> · most rides this month</span></div>
+              <div style={{margin:"0 16px 10px"}}><span style={{fontSize:12,fontWeight:700,color:C.text,letterSpacing:0.2}}>Popular near you</span></div>
               <div style={{display:"flex",gap:12,overflowX:"auto",padding:"2px 16px 4px"}}>
                 {popularStages.map((s,i)=><PopularStageCard key={s.id} stage={s} rank={i+1} rides={stageRides[s.id]||0} units={settings.units} onPress={st=>{setSelectedStage(st);setMapCenter({lat:st.start.lat,lng:st.start.lng});setZoom(15);setTab("map");}}/>)}
               </div>
