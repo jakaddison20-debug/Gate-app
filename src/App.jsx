@@ -3426,6 +3426,7 @@ function StageConditionsCard({stage,units}){
   const [err,setErr]=useState(false);
   const [sel,setSel]=useState(0);
   const [rt,setRt]=useState("next");
+  const [open,setOpen]=useState(false);
   useEffect(()=>{
     let off=false;setErr(false);setSel(0);
     let cached=null;try{cached=JSON.parse(localStorage.getItem(key)||'null');}catch(e){}
@@ -3452,9 +3453,9 @@ function StageConditionsCard({stage,units}){
   const mm=x=>x<1?x.toFixed(1):String(Math.round(x));
   return(
     <div style={card}>
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"16px 16px 12px"}}>
+      <div className="tap" role="button" aria-expanded={open} onClick={()=>setOpen(o=>!o)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"16px 16px 12px",cursor:"pointer"}}>
         <div style={{fontSize:16,fontWeight:700,color:C.text}}>Trail conditions</div>
-        <div style={{fontSize:11.5,color:"#9A9A98"}}>Updated {updated}</div>
+        {open?<Icon.ChevronUp size={16} color={C.mutedL}/>:<Icon.ChevronDown size={16} color={C.mutedL}/>}
       </div>
       <div style={{display:"flex",gap:6,overflowX:"auto",padding:"0 12px 14px",scrollbarWidth:"none"}}>
         {T.days.map((x,i)=><button key={x.day} className="tap" onClick={()=>setSel(i)} style={{flex:"0 0 auto",width:62,borderRadius:14,padding:"9px 0 8px",display:"flex",flexDirection:"column",alignItems:"center",gap:5,border:`1.5px solid ${i===sel?C.text:"transparent"}`,background:i===sel?"#fff":"transparent",boxShadow:i===sel?"0 2px 8px rgba(0,0,0,0.06)":"none"}}>
@@ -3464,14 +3465,11 @@ function StageConditionsCard({stage,units}){
           <span style={{width:22,height:4,borderRadius:2,background:TRAIL_LOOK[x.v].c}}/>
         </button>)}
       </div>
-      <div style={{borderTop:`1px solid ${C.border}`,background:"#fff",padding:"16px 16px 14px"}}>
-        <div style={{display:"flex",alignItems:"center",gap:12}}>
-          <div style={{fontSize:18,fontWeight:800,borderRadius:12,padding:"6px 14px",border:`1px solid ${look.bd}`,background:look.bg,color:look.c,flexShrink:0}}>{look.l}</div>
-          <div style={{flex:1,minWidth:0,fontSize:12.5,lineHeight:1.4,color:"#4A4A4A"}}>{d.why}</div>
-        </div>
-        <div style={{display:"flex",gap:3,marginTop:14}}>{[0,1,2].map(i=><div key={i} style={{flex:1,height:6,borderRadius:3,background:i<=look.i?segCols[i]:"#ECECEA",opacity:i<look.i?0.35:1}}/>)}</div>
+      <div style={{padding:"2px 16px 16px"}}>
+        <div style={{display:"flex",gap:3}}>{[0,1,2].map(i=><div key={i} style={{flex:1,height:6,borderRadius:3,background:i<=look.i?segCols[i]:"#ECECEA",opacity:i<look.i?0.35:1}}/>)}</div>
         <div style={{display:"flex",marginTop:5}}>{["Dry","Damp","Wet"].map((x,i)=><span key={x} style={{flex:1,fontSize:9.5,fontWeight:i===look.i?800:600,color:i===look.i?C.text:"#9A9A98",textAlign:i===0?"left":i===2?"right":"center"}}>{x}</span>)}</div>
       </div>
+      {open&&<>
       <div style={{...line,display:"flex",alignItems:"center",gap:12,padding:"12px 16px"}}>
         <WxIcon k={d.kind.k} size={34}/>
         <div style={{flex:1,minWidth:0}}><div style={{fontSize:14,fontWeight:700,color:C.text}}>{d.kind.t}</div><div style={{fontSize:12,color:C.muted}}>Low {d.lo}° · High {d.hi}°</div></div>
@@ -3490,7 +3488,8 @@ function StageConditionsCard({stage,units}){
         <div style={{display:"flex",alignItems:"flex-end",gap:2,height:56}}>{arr.map((v,i)=><div key={i} style={{flex:1,height:Math.max(3,Math.round(v/max*56)),background:v<0.05?"#E6E6E6":"#60A5FA",borderRadius:"3px 3px 0 0"}}/>)}</div>
         <div style={{display:"flex",gap:2,marginTop:4}}>{labels.map((l,i)=><div key={i} style={{flex:1,fontSize:9.5,color:"#9A9A98",whiteSpace:"nowrap",overflow:"visible"}}>{l}</div>)}</div>
       </div>
-      <div style={{...line,display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#9A9A98",padding:"10px 14px 12px"}}><span>For this stage's start</span><span>Weather: Open-Meteo · Met Office</span></div>
+      <div style={{...line,display:"flex",justifyContent:"space-between",gap:8,fontSize:11,color:"#9A9A98",padding:"10px 14px 12px"}}><span>Updated {updated}</span><span>Weather: Open-Meteo · Met Office</span></div>
+      </>}
     </div>
   );
 }
@@ -3661,6 +3660,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 </div>
 
     
+            <div style={{padding:"14px 16px 0"}}><button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",height:50,background:"#EAF0FE",border:`1.5px solid ${C.blue}`,borderRadius:14,color:C.blue,fontSize:16,fontWeight:700,fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:9}}><Icon.Flag size={18} color={C.blue}/>Race Stage</button></div>
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
             {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myRanked} onGoal={setGoalMs}/>}
@@ -3673,7 +3673,6 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 <StageImprovementCard myAttempts={myRanked} stage={stage}/>
 <div style={{padding:"16px 16px 0"}}>
         
-                <button className="tap" onClick={()=>setGhostPick(true)} style={{width:"100%",background:"#fff",border:`1.5px solid ${C.blue}`,borderRadius:10,padding:"12px 16px",color:C.blue,fontSize:14,fontWeight:700,marginBottom:12,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon.Flag size={16} color={C.blue}/>Race Stage</button>
         {ghostPick&&user&&createPortal(<GhostPicker stage={stage} user={user} lb={lb} myAttempts={myRanked} goalMs={goalMs} onClose={()=>setGhostPick(false)} onPick={g=>{setGhostPick(false);onRace(g);}}/>,document.body)}
         {isCreator&&onDelete&&<button className="tap" onClick={()=>onDelete(stage.id)} style={{width:"100%",background:"none",border:"none",padding:"8px 0 12px",color:C.red,fontSize:13,fontWeight:600}}>Delete stage</button>}
 
