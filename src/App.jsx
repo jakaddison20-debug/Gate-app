@@ -5035,9 +5035,11 @@ function TeamTabCard({group,onOpen,onSub}){
     </div>
   );
 }
+let teamsMode="teams"; // remembers Teams or Groups, so going back from a group lands on the Groups list
 function TeamsTab({user,onOpenTeam,onOpenSub,refresh}){
   const [groups,setGroups]=useState(null);
-  const [mode,setMode]=useState("teams");
+  const [mode,setModeState]=useState(teamsMode);
+  const setMode=v=>{teamsMode=v;setModeState(v);};
   const [view,setView]=useState("list");
   const load=()=>{
     supabase.rpc("my_teams").then(({data,error})=>{
