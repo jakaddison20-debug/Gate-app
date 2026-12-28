@@ -1208,6 +1208,14 @@ map.current.addImage('stage-pin',ctx.getImageData(0,0,24,24));
   const visKey=visibleIds?visibleIds.join('|'):null;
   useEffect(()=>{diffFilterRef.current=diffFilter;visibleIdsRef.current=visibleIds;applyDiffFilter(diffFilter);},[diffFilter,visKey]);
   useEffect(()=>{if(map.current&&flyToTrigger)map.current.flyTo({center:[center.lng,center.lat],zoom:zoom,essential:true});},[flyToTrigger]);
+  // keep the map filling its box: coming back from another screen it can be created before the page has its full size
+  useEffect(()=>{
+    const el=mapContainer.current;
+    if(!el||typeof ResizeObserver==="undefined")return;
+    const ro=new ResizeObserver(()=>{if(map.current)map.current.resize();});
+    ro.observe(el);
+    return()=>ro.disconnect();
+  },[]);
 
   useEffect(()=>{
     if(!userMarkerRef.current||!userPos)return;
