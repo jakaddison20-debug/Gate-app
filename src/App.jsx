@@ -395,7 +395,7 @@ function StageGoalCard({stage,user,lb,myAttempts,onGoal}){
           </>}
           <div style={{marginTop:12,fontSize:12.5,color:"#4A4A4A",lineHeight:1.4,background:"#F7F7F5",border:"1px solid #EFEFEC",borderRadius:10,padding:"10px 12px"}}>
             {first!=null&&pb!=null&&first>pb?`You've taken ${((first-pb)/1000).toFixed(1)} s off since your first run. `:""}
-            {posIf===1?"Hitting it would beat the record.":`Hitting it would put you P${posIf} on the leaderboard.`} Race it as a ghost from Race Stage.
+            {posIf===1?"Hitting it would beat the record.":`Hitting it would put you P${posIf} on the leaderboard.`} Your finish screen shows how close you got.
           </div>
         </>}
       </div>}
@@ -534,7 +534,7 @@ function makeAirDetector(){
     }
   };
 }
-async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id,ranked,off_screen_ms,air_ms,air_jumps,air_max_ms}){
+async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bike_id,trace,challenge_ids,client_id,ranked,off_screen_ms,air_ms,air_jumps,air_max_ms,air_list}){
   const overallRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('ranked',true).order('time_ms',{ascending:true}).limit(1);
   const ownRes=await supabase.from('stage_times').select('time_ms').eq('stage_id',stage_id).eq('user_id',user_id).eq('ranked',true).order('time_ms',{ascending:true}).limit(1);
   if(overallRes.error)throw overallRes.error;if(ownRes.error)throw ownRes.error; // bad signal: try again later rather than guess records
@@ -544,12 +544,13 @@ async function saveStageTime({stage_id,stage_name,user_id,time_ms,created_at,bik
   if(created_at)payload.created_at=created_at;
   if(bike_id)payload.bike_id=bike_id;
   if(ranked===false){payload.ranked=false;payload.off_screen_ms=off_screen_ms||null;}
-  if(air_ms!=null){payload.air_ms=air_ms;payload.air_jumps=air_jumps;payload.air_max_ms=air_max_ms;}
+  if(air_ms!=null){payload.air_ms=air_ms;payload.air_jumps=air_jumps;payload.air_max_ms=air_max_ms;if(air_list)payload.air_list=air_list;}
   if(challenge_ids&&challenge_ids.length)payload.challenge_ids=challenge_ids;
   let{error}=await supabase.from('stage_times').insert(payload);
   if(error&&error.code==='23505'&&client_id)return{dup:true}; // this run already went up on an earlier try
   if(error&&client_id&&/client_id/.test(error.message||"")){delete payload.client_id;({error}=await supabase.from('stage_times').insert(payload));} // SQL not run yet
-  if(error&&payload.air_ms!=null&&/air_/.test(error.message||"")){delete payload.air_ms;delete payload.air_jumps;delete payload.air_max_ms;({error}=await supabase.from('stage_times').insert(payload));} // airtime SQL not run yet
+  if(error&&payload.air_list&&/air_list/.test(error.message||"")){delete payload.air_list;({error}=await supabase.from('stage_times').insert(payload));} // jump dots SQL not run yet
+  if(error&&payload.air_ms!=null&&/air_/.test(error.message||"")){delete payload.air_list;delete payload.air_ms;delete payload.air_jumps;delete payload.air_max_ms;({error}=await supabase.from('stage_times').insert(payload));} // airtime SQL not run yet
   if(error)throw error;
   // Keep the GPS path of your best run on this stage (powers the speed/gap charts). Never fails the save.
   if(ranked!==false&&trace&&trace.length>=3&&(ownPrevBest===null||time_ms<ownPrevBest)){
@@ -3517,6 +3518,107 @@ function StageConditionsCard({stage,units}){
     </div>
   );
 }
+// ---------- Airtime on the stage page: a row, and a map with a dot for each jump ----------
+// Where each jump was: [[lat,lng,ms],...] from the run's GPS trace, placed on the stage line when it's close to it
+function airSpots(trace,dur,j,line){
+  if(!trace||trace.length<2||!j||!j.length)return null;
+  const p=trace.slice().sort((a,b)=>a.t-b.t);
+  return j.map(([f,ms])=>{
+    const t=f*dur;let i=1;while(i<p.length-1&&p[i].t<t)i++;
+    const a=p[i-1],b=p[i],k=b.t>a.t?Math.max(0,Math.min(1,(t-a.t)/(b.t-a.t))):0;
+    let at={lat:a.lat+(b.lat-a.lat)*k,lng:a.lng+(b.lng-a.lng)*k};
+    const n=stageLineNear(line,at,null);if(n&&n.d<=25)at=n.pt;
+    return[+at.lat.toFixed(6),+at.lng.toFixed(6),Math.round(ms)];
+  });
+}
+const airSec=ms=>(ms/1000).toFixed(1);
+function StageAirRow({stage,user}){
+  const [run,setRun]=useState(null);
+  const [open,setOpen]=useState(false);
+  useEffect(()=>{
+    let off=false;setRun(null);setOpen(false);
+    if(!user)return;
+    const get=cols=>supabase.from('stage_times').select(cols).eq('stage_id',stage.id).eq('user_id',user.id).eq('ranked',true).gt('air_jumps',0).order('air_ms',{ascending:false}).limit(200);
+    (async()=>{
+      try{
+        let{data,error}=await get('air_ms,air_jumps,air_max_ms,created_at,air_list');
+        if(error)({data}=await get('air_ms,air_jumps,air_max_ms,created_at')); // SQL not run yet
+        if(off||!data||!data.length)return;
+        setRun(data.find(r=>Array.isArray(r.air_list)&&r.air_list.length)||data[0]); // most airtime, picking runs that have dots first
+      }catch(e){}
+    })();
+    return()=>{off=true;};
+  },[stage.id,user&&user.id]);
+  if(!run)return null;
+  const lab={fontSize:10.5,fontWeight:500,color:C.muted,letterSpacing:0.5},num={fontSize:15,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"};
+  return(<>
+    <div style={{padding:"12px 16px 0"}}>
+      <button className="tap" onClick={()=>setOpen(true)} style={{width:"100%",height:44,background:C.surface,border:`1px solid ${C.border}`,borderRadius:12,padding:"0 10px 0 12px",display:"flex",alignItems:"center",gap:8,fontFamily:"inherit",textAlign:"left"}}>
+        <AirIcon color={C.text} size={18}/><span style={lab}>AIRTIME</span><span style={num}>{airSec(run.air_ms)}<span style={{fontSize:12,fontWeight:500,color:C.muted}}>s</span></span>
+        <span style={{flex:1}}/><span style={lab}>{run.air_jumps===1?"JUMP":"JUMPS"}</span><span style={num}>{run.air_jumps}</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+    {open&&<StageAirMap stage={stage} run={run} onClose={()=>setOpen(false)}/>}
+  </>);
+}
+function StageAirMap({stage,run,onClose}){
+  const spots=Array.isArray(run.air_list)?run.air_list:[];
+  const [sel,setSel]=useState(()=>spots.reduce((b,x,i)=>x[2]>spots[b][2]?i:b,0)); // starts on the biggest jump
+  const box=useRef(null),map=useRef(null),els=useRef([]),chips=useRef([]),selRef=useRef(sel);
+  selRef.current=sel;
+  const paint=()=>els.current.forEach((el,i)=>{const on=i===selRef.current;el.style.zIndex=on?"5":"1";el.lastChild.style.display=on?"block":"none";});
+  useEffect(()=>{paint();const c=chips.current[sel];if(c&&c.scrollIntoView)c.scrollIntoView({block:"nearest",inline:"center",behavior:"smooth"});},[sel]);
+  useEffect(()=>{
+    const token=import.meta.env.VITE_MAPBOX_TOKEN;if(!token)return;let dead=false,ro=null;
+    import('https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js').then(()=>{
+      if(dead||!box.current)return;
+      const mb=window.mapboxgl;mb.accessToken=token;
+      const line=stage.line_coords&&stage.line_coords.length>1?stage.line_coords:[stage.start,stage.finish];
+      const all=line.map(c=>[c.lng,c.lat]).concat(spots.map(x=>[x[1],x[0]])),xs=all.map(c=>c[0]),ys=all.map(c=>c[1]);
+      const m=new mb.Map({container:box.current,style:'mapbox://styles/mapbox/outdoors-v12',bounds:[[Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]],fitBoundsOptions:{padding:{top:120,bottom:50,left:50,right:50},maxZoom:17}});
+      map.current=m;
+      if(typeof ResizeObserver!=="undefined"){ro=new ResizeObserver(()=>m.resize());ro.observe(box.current);}
+      const dot=(bg,bd)=>{const el=document.createElement('div');el.style.cssText=`width:18px;height:18px;box-sizing:border-box;border-radius:50%;background:${bg};border:3px solid ${bd};box-shadow:0 1px 3px rgba(0,0,0,0.3);`;return el;};
+      m.on('load',()=>{
+        const data={type:'Feature',geometry:{type:'LineString',coordinates:smoothStageLine(line.map(c=>[c.lng,c.lat]),stage)}};
+        m.addSource('air-line',{type:'geojson',data});
+        m.addLayer({id:'air-line',type:'line',source:'air-line',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':courseDiffColor(stage),'line-width':5}});
+      });
+      new mb.Marker({element:dot(C.green,'#fff')}).setLngLat([stage.start.lng,stage.start.lat]).addTo(m);
+      new mb.Marker({element:dot('#fff',C.text)}).setLngLat([stage.finish.lng,stage.finish.lat]).addTo(m);
+      els.current=spots.map((x,i)=>{
+        const d=Math.round(22+Math.min(x[2],1500)/1000*9);
+        const el=document.createElement('div');el.style.cssText='width:44px;height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;';
+        el.innerHTML=`<div style="width:${d}px;height:${d}px;box-sizing:border-box;border-radius:50%;background:${C.text};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.35);color:#fff;font:800 12px Inter,sans-serif;display:flex;align-items:center;justify-content:center">${i+1}</div><div style="display:none;position:absolute;left:50%;bottom:${22+d/2+4}px;transform:translateX(-50%);background:#fff;color:${C.text};border-radius:10px;padding:6px 12px;font:800 15px Inter,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.25)">${airSec(x[2])}s</div>`;
+        el.addEventListener('click',ev=>{ev.stopPropagation();setSel(i);});
+        new mb.Marker({element:el}).setLngLat([x[1],x[0]]).addTo(m);
+        return el;
+      });
+      paint();
+    }).catch(()=>{});
+    return()=>{dead=true;if(ro)ro.disconnect();els.current=[];if(map.current){map.current.remove();map.current=null;}};
+  },[]);
+  const stat=(v,l)=><div><div style={{fontSize:24,fontWeight:800,color:C.text,lineHeight:1.1,fontVariantNumeric:"tabular-nums"}}>{v}</div><div style={{fontSize:12,color:C.muted,marginTop:2}}>{l}</div></div>;
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:9000,background:"#fff",display:"flex",flexDirection:"column"}}>
+      <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
+      <div style={{flex:1,minHeight:0,position:"relative",background:C.mapBase}}>
+        <div ref={box} style={{position:"absolute",inset:0}}/>
+        <button className="tap" onClick={onClose} style={{position:"absolute",zIndex:10,top:"calc(env(safe-area-inset-top,0px) + 12px)",left:16,maxWidth:"calc(100% - 32px)",height:44,padding:"0 16px 0 10px",borderRadius:14,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",fontSize:15,fontWeight:700,fontFamily:"inherit",color:C.text,display:"flex",alignItems:"center",gap:4}}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.text} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}><path d="M15 6l-6 6 6 6"/></svg><span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{stage.name}</span>
+        </button>
+      </div>
+      <div style={{position:"relative",marginTop:-22,background:"#fff",borderRadius:"22px 22px 0 0",padding:"18px 16px calc(env(safe-area-inset-bottom,0px) + 20px)",boxShadow:"0 -4px 20px rgba(0,0,0,0.1)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}><AirIcon color={C.text} size={20}/><span style={{fontSize:17,fontWeight:800,color:C.text,flex:1}}>Airtime</span><span style={{fontSize:13,color:C.muted}}>Your best air run · {new Date(run.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</span></div>
+        <div style={{display:"flex",gap:34,marginBottom:16}}>{stat(airSec(run.air_ms)+"s","In the air")}{stat(run.air_jumps,run.air_jumps===1?"Jump":"Jumps")}{stat(airSec(run.air_max_ms||0)+"s","Biggest")}</div>
+        {spots.length?<div style={{display:"flex",gap:7,overflowX:"auto",margin:"0 -16px",padding:"0 16px"}}>{spots.map((x,i)=><button key={i} ref={el=>{chips.current[i]=el;}} className="tap" onClick={()=>{setSel(i);if(map.current)map.current.easeTo({center:[x[1],x[0]],duration:500});}} style={{flex:"1 0 58px",padding:"9px 0",borderRadius:12,background:sel===i?"#fff":C.surface,border:`1.5px solid ${sel===i?C.text:C.border}`,textAlign:"center",fontFamily:"inherit"}}><div style={{fontSize:11.5,fontWeight:600,color:C.muted}}>{i+1}</div><div style={{fontSize:15,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{airSec(x[2])}s</div></button>)}</div>
+        :<div style={{fontSize:13.5,color:C.muted,lineHeight:1.45}}>This run was before jump dots were added. Race the stage again to see each jump on the map.</div>}
+      </div>
+    </div>
+  );
+}
+
 function StageInfoRow({stage,units,heightUnit}){
   const [descFt,setDescFt]=useState(undefined); // undefined = loading, null = unavailable
   const [steep,setSteep]=useState(undefined);
@@ -3691,6 +3793,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
 
     
             <div style={{padding:"14px 16px 0"}}><button className="tap" onClick={startRace} style={{width:"100%",height:50,background:"#EAF0FE",border:`1.5px solid ${C.blue}`,borderRadius:14,color:C.blue,fontSize:16,fontWeight:700,fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:9}}><Icon.Flag size={18} color={C.blue}/>Race Stage</button></div>
+            <StageAirRow stage={stage} user={user}/>
             <StageInfoRow stage={stage} units={units} heightUnit={heightUnit}/>
             <StageLeaderboardCard lb={lbView.lb} rank={lbView.rank} user={user} stage={stage} period={lbPeriod} onPeriod={setLbPeriod} cat={lbCat} onCat={setLbCat}/>
             {user&&<StageGoalCard stage={stage} user={user} lb={lbAll&&lbAll.length?lbAll:lb} myAttempts={myRanked} onGoal={setGoalMs}/>}
@@ -9990,7 +10093,7 @@ function AirAskSheet({onYes,onNo}){
       <div style={{width:"100%",maxWidth:560,margin:"0 auto",background:"#fff",borderRadius:"24px 24px 0 0",boxShadow:"0 -8px 30px rgba(0,0,0,0.18)",padding:"26px 22px calc(34px + env(safe-area-inset-bottom, 0px))",textAlign:"center"}}>
         <div style={{width:62,height:62,borderRadius:18,background:"#EFF6FF",border:"1px solid #BFD3F8",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 14px"}}><AirIcon size={30}/></div>
         <div style={{fontSize:22,fontWeight:800,letterSpacing:-0.3,color:C.text}}>Track your airtime?</div>
-        <div style={{fontSize:14,color:C.muted,lineHeight:1.5,margin:"8px 6px 20px"}}>Rivl uses your phone's motion sensor to spot jumps while you race a stage. Only the airtime numbers are saved with your run.</div>
+        <div style={{fontSize:14,color:C.muted,lineHeight:1.5,margin:"8px 6px 20px"}}>Rivl uses your phone's motion sensor to spot jumps while you race a stage. Only your airtime and where you jumped are saved with your run.</div>
         <button className="tap" onClick={onYes} style={{width:"100%",background:"rgba(37,99,235,0.10)",border:`1.5px solid ${C.blue}`,borderRadius:12,padding:14,fontSize:14,fontWeight:700,color:C.text,marginBottom:10}}>Turn on airtime</button>
         <button className="tap" onClick={onNo} style={{width:"100%",background:"none",border:"none",padding:10,fontSize:14,fontWeight:600,color:C.muted}}>Not now</button>
         <div style={{fontSize:11.5,color:"#A0A0A0",marginTop:6}}>Your phone will ask once to allow motion access. You can change this in Settings.</div>
@@ -11208,7 +11311,7 @@ if(saveTime&&!isPractice){
   const entry={stage_id:currentStage.id,stage_name:currentStage.name,user_id:user.id,time_ms:finalTime,created_at:new Date(crossTs||Date.now()).toISOString(),bike_id:ACTIVE_BIKE_ID,trace:compactTrace(traceRef.current),challenge_ids:addedRef.current.length?addedRef.current.slice():undefined};
   if(addedRef.current.length)setAddedRuns(n=>n+1);
   addedRef.current=[];setAddedIds([]);
-  entry.client_id=cid;if(newSplit.est){entry.ranked=false;entry.off_screen_ms=newSplit.offMs;}if(newSplit.air&&!newSplit.air.off){entry.air_ms=newSplit.air.ms;entry.air_jumps=newSplit.air.n;entry.air_max_ms=newSplit.air.max;}
+  entry.client_id=cid;if(newSplit.est){entry.ranked=false;entry.off_screen_ms=newSplit.offMs;}if(newSplit.air&&!newSplit.air.off){entry.air_ms=newSplit.air.ms;entry.air_jumps=newSplit.air.n;entry.air_max_ms=newSplit.air.max;try{const sp=airSpots(traceRef.current,finalTime,newSplit.air.j,currentStage.line_coords&&currentStage.line_coords.length>1?currentStage.line_coords:[currentStage.start,currentStage.finish]);if(sp)entry.air_list=sp;}catch(e){}}
   queueOfflineTime(entry); // saved on the phone first, so it can't be lost
   syncOfflineTimes().then(()=>onActivity&&onActivity());
 }
