@@ -3559,7 +3559,7 @@ function StageAirRow({stage,user}){
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </button>
     </div>
-    {open&&<StageAirMap stage={stage} run={run} onClose={()=>setOpen(false)}/>}
+    {open&&createPortal(<StageAirMap stage={stage} run={run} onClose={()=>setOpen(false)}/>,document.body)}
   </>);
 }
 function StageAirMap({stage,run,onClose}){
