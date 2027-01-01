@@ -1739,6 +1739,104 @@ function consistencyFromRunsC(runs,kinds){
   const score=improving?100:Math.round(consistencyPctScore(pct));
   return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,pct,mean,best:Math.min(...kept),worst:Math.max(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:kd(r),at:r.created_at})),runsUsed:m,totalRuns:runs.length,dropped:last.length-m,basis,avgGapMs:avgDevMs,avg:mean};
 }
+// ---------- Time consistency: your past 5 runs (wet or dry), measured from your typical (middle) time. Only slower runs lower the score ----------
+function timeConsistency(runs,kinds){
+  if(!runs||runs.length===0)return null;
+  const sorted=[...runs].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
+  if(medianOf(sorted.map(r=>r.time_ms))<CONS_MIN_MS)return{tooShort:true};
+  if(sorted.length<CONS_RUNS)return{notYet:true,have:sorted.length};
+  const lastRuns=sorted.slice(-CONS_RUNS),last=lastRuns.map(r=>r.time_ms);
+  const typical=medianOf(last); // the 3rd fastest of the 5
+  const out=last.map(t=>t>typical*1.1); // a run over 10% slower is a mistake, left out
+  const kept=last.filter((t,i)=>!out[i]);
+  const avgDevMs=kept.reduce((a,t)=>a+Math.max(0,t-typical),0)/kept.length; // faster runs cost nothing
+  const m=kept.length;
+  const improving=m>=3&&kept[m-3]-kept[m-2]>=300&&kept[m-2]-kept[m-1]>=300;
+  const score=improving?100:Math.round(consistencyPctScore(avgDevMs/typical*100));
+  return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,avgGapMs:avgDevMs,typical,best:Math.min(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:(kinds&&kinds.get(r.created_at))||null,at:r.created_at})),totalRuns:runs.length,dropped:last.length-m};
+}
+// How one run compares with your typical time: words and colours
+function timeVs(t,typical){
+  const d=(t-typical)/1000;
+  if(Math.abs(d)<0.05)return{text:"Typical",bg:"#F5F5F5",c:C.text};
+  return d>0?{text:`${d.toFixed(1)}s slower`,bg:"#FEF2F2",c:C.red}:{text:`${(-d).toFixed(1)}s faster`,bg:"#F0FDF4",c:C.green};
+}
+function TimeRunList({res,foot,share}){
+  const rows=res.runs.map((x,i)=>({...x,i})).reverse();
+  const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+  const pill={width:102,flexShrink:0,textAlign:"center",fontSize:12.5,fontWeight:700,borderRadius:999,padding:"6px 0"};
+  return(
+    <>
+      <div style={{fontSize:17,fontWeight:800,color:C.text,letterSpacing:-0.2}}>Your past {res.runs.length} runs</div>
+      <div style={{fontSize:13,color:C.muted,margin:"3px 0 12px"}}>Only slower runs lower your score</div>
+      <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px",marginBottom:10}}>
+        <div style={{fontSize:12,fontWeight:600,color:C.muted}}>Your typical time for the past {res.runs.length}</div>
+        <div style={{fontSize:30,fontWeight:800,color:C.text,lineHeight:1.15,fontVariantNumeric:"tabular-nums"}}>{fmtRun(res.typical)}</div>
+      </div>
+      <div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden"}}>
+        {rows.map((x,j)=>{
+          const v=timeVs(x.t,res.typical),lk=x.k?TRAIL_LOOK[x.k]:null,isBest=!x.out&&x.t===res.best;
+          return(
+            <div key={x.i} style={{display:"flex",alignItems:"center",gap:8,padding:"11px 12px",borderTop:j?`1px solid ${C.border}`:"none",opacity:x.out?0.7:1}}>
+              <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"flex-start",gap:3}}>
+                <div style={{fontSize:13.5,fontWeight:700,color:C.text}}>{dayOf(x.at)}</div>
+                {lk&&<span style={{fontSize:10.5,fontWeight:700,padding:"1px 8px",borderRadius:999,border:`1px solid ${lk.bd}`,background:lk.bg,color:lk.c}}>{lk.l}</span>}
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontSize:17,fontWeight:800,color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtRun(x.t)}</div>
+                {isBest&&<div style={{fontSize:10.5,fontWeight:700,color:C.green}}>Best</div>}
+              </div>
+              {x.out
+                ?<span style={{...pill,color:"#9A9A9A",border:"1px dashed #D6D6D6",background:"#fff"}}>Left out</span>
+                :<span style={{...pill,color:v.c,background:v.bg}}>{v.text}</span>}
+            </div>
+          );
+        })}
+      </div>
+      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
+      {share}
+      {foot&&<div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:10}}>Conditions come from the weather at this stage on the day you rode.</div>}
+    </>
+  );
+}
+function TimeConsistencyCard({runs,cond,stage}){
+  const [open,setOpen]=useState(false);
+  const [sharing,setSharing]=useState(false);
+  if(!runs||runs.length===0)return null;
+  const res=timeConsistency(runs,cond);
+  const shareStage=async()=>{
+    if(sharing||!stage||!res)return;
+    setSharing(true);
+    try{
+      const dayOf=iso=>new Date(iso).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+      await shareConsImage({kind:"stage",name:stage.name,diff:stage.difficulty||"blue",len:stageLengthM(stage),
+        date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:res.score,label:res.label,
+        gap:res.improving?"Each run faster":`${fmtSecs(res.avgDevMs)} off your typical time`,avg:formatTime(Math.round(res.typical)),
+        runs:[...res.runs].reverse().map(x=>{const v=timeVs(x.t,res.typical);return{date:dayOf(x.at),cond:x.k?TRAIL_LOOK[x.k]:null,time:formatTime(x.t),out:!!x.out,bg:v.bg,c:v.c,d:v.text};})});
+    }catch(e){console.log("share failed",e);}
+    setSharing(false);
+  };
+  if(!res||res.tooShort||res.notYet){const left=CONS_RUNS-((res&&res.have)||0);return(
+    <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,padding:"14px 16px",border:`1px solid ${C.border}`,fontSize:13,color:C.muted}}>{res&&res.tooShort?"Time consistency is only scored on stages over 30 seconds":`Ride this stage ${left} more time${left===1?"":"s"} to get your time consistency score`}</div>
+  );}
+  return(
+    <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,border:`1px solid ${C.border}`,overflow:"hidden"}}>
+      <button className="tap" onClick={()=>setOpen(o=>!o)} style={{width:"100%",display:"flex",alignItems:"center",gap:14,padding:"14px 16px",background:"none",border:"none",textAlign:"left"}}>
+        <ConsistencyRing score={res.score} color={C.blue}/>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:15,fontWeight:700,color:C.text}}>Time consistency</div>
+          <div style={{fontSize:12,color:C.muted,marginTop:2}}><span style={{color:C.text,fontWeight:600}}>{res.label}</span> · {res.improving?"each run faster":`${fmtSecs(res.avgDevMs)} off your typical time`}</div>
+        </div>
+        <div style={{transform:open?"rotate(180deg)":"none",transition:"transform 0.15s",display:"flex"}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={C.mutedL} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg></div>
+      </button>
+      {open&&(
+        <div style={{padding:"0 14px 14px"}}>
+          <TimeRunList res={res} foot share={stage&&<button className="tap" disabled={sharing} onClick={shareStage} style={{width:"100%",marginTop:12,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:12,background:"#fff",border:"1.5px solid #E2E2DE",borderRadius:14,color:C.text,fontSize:14,fontWeight:700}}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}/>
+        </div>
+      )}
+    </div>
+  );
+}
 // Consistency share cards (story size, 1080 x 1920): all stages, and one stage
 async function drawConsImage(d){
   const W=1080,H=1920,F='Inter, -apple-system, "Helvetica Neue", Arial, sans-serif',P=80;
@@ -1753,7 +1851,7 @@ async function drawConsImage(d){
   ctx.save();ctx.translate(P,246);ctx.scale(70/24,70/24);ctx.beginPath();[[13,2],[3,14],[12,14],[11,22],[21,10],[12,10]].forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=C.blue;ctx.fill();ctx.restore();
   T('Rivl',P+90,244,70,`800 58px ${F}`,C.text,'left',5);
   T(d.date,W-P,254,46,`600 38px ${F}`,C.muted,'right');
-  T('CONSISTENCY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
+  T('TIME CONSISTENCY',P,384,44,`700 36px ${F}`,C.blue,'left',6);
   const dcol=c=>(DIFFICULTIES.find(x=>x.val===c)||DIFFICULTIES[0]);
   if(d.kind==='all'){
     T(d.label,P,440,130,`800 108px ${F}`,C.text,'left',-2);
@@ -1787,7 +1885,7 @@ async function drawConsImage(d){
     ctx.font=`800 84px ${F}`;sp(-2);let lf=84;while(lf>48&&ctx.measureText(d.label).width>W-P-380){lf-=4;ctx.font=`800 ${lf}px ${F}`;}sp(0);
     T(d.label,380,706,100,`800 ${lf}px ${F}`,C.text,'left',-2);
     T(d.gap,380,812,52,`500 42px ${F}`,C.muted);
-    T('Average '+d.avg,380,870,52,`500 42px ${F}`,C.muted);
+    T('Typical '+d.avg,380,870,52,`500 42px ${F}`,C.muted);
     box(P,1010,920,560,44,C.surface,C.border,3);
     d.runs.forEach((r,i)=>{
       const y=1040+i*104;
@@ -1805,8 +1903,8 @@ async function drawConsImage(d){
         box(960-ow+1.5,y+20+1.5,ow-3,49,24.5,'#fff','#D6D6D6',3,[8,6]);
         T('Left out',960-ow/2,y+20,52,`600 30px ${F}`,'#9A9A9A','center');
       }else{
-        box(960-dw+1.5,y+20+1.5,dw-3,49,24.5,r.best?'#EFF6FF':'#fff',r.best?'#BFDBFE':C.border,3);
-        T(r.d,960-dw/2,y+20,52,`700 30px ${F}`,r.best?C.blue:C.text,'center');
+        box(960-dw+1.5,y+20+1.5,dw-3,49,24.5,r.bg,r.bg,3);
+        T(r.d,960-dw/2,y+20,52,`700 30px ${F}`,r.c,'center');
       }
     });
   }
@@ -3800,7 +3898,7 @@ d.val==="blue"?<div key="dp" style={{width:"100%"}}><DifficultyPicker value={dif
             <StageConditionsCard stage={stage} units={units}/>
 <StageSectionsCard stage={stage} user={user} units={units} onAdd={onOpenSections}/>
             <StageProgressCard stage={stage} user={user} lb={lb} myAttempts={myRanked}/>
-<StageConsistencyCard runs={myRanked} cond={runCond.kinds} stage={stage}/>
+<TimeConsistencyCard runs={myRanked} cond={runCond.kinds} stage={stage}/>
 <StageTimeDeltaCard stage={stage} lb={lb} all={lbAll} myAttempts={myAttempts} user={user} units={units} heightUnit={heightUnit}/>
 <StageSpeedCard stage={stage} user={user}/>
 <StageImprovementCard myAttempts={myRanked} stage={stage}/>
@@ -8600,7 +8698,7 @@ function ConsistencyView({data}){
     setSharing(true);
     try{
       await shareConsImage({kind:"all",date:new Date().toLocaleDateString("en-GB",{day:"numeric",month:"short"}),score:data.overall,label:consistencyLabel(data.overall),
-        sub:`About ${avgSec.toFixed(1)}s either side of your average`,
+        sub:`Slower runs about ${avgSec.toFixed(1)}s off typical`,
         rows:[...rows].sort((a,b)=>b.score-a.score).slice(0,4).map(r=>({name:r.name,diff:r.difficulty,score:r.score,label:r.label}))});
     }catch(e){console.log("share failed",e);}
     setSharing(false);
@@ -8617,7 +8715,7 @@ function ConsistencyView({data}){
         <div style={{padding:"26px 24px 20px",textAlign:"center"}}>
           <div style={{display:"flex",justifyContent:"center"}}><ConsistencyRing score={data.overall} size={140} stroke={8} fontSize={44} label="OUT OF 100" color={C.blue}/></div>
           <div style={{fontSize:24,fontWeight:800,color:C.text,marginTop:14}}>{consistencyLabel(data.overall)}</div>
-          <div style={{fontSize:14,color:C.muted,lineHeight:1.45,margin:"8px auto 0",maxWidth:290}}>Your runs usually land about {avgSec.toFixed(1)}s either side of your average time.</div>
+          <div style={{fontSize:14,color:C.muted,lineHeight:1.45,margin:"8px auto 0",maxWidth:290}}>Your slower runs are usually about {avgSec.toFixed(1)}s off your typical time.</div>
           <button className="tap" disabled={sharing} onClick={shareAll} style={{display:"inline-flex",alignItems:"center",gap:6,height:34,padding:"0 14px",marginTop:14,background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:12,color:C.text,fontSize:13,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>
         </div>
       )}
@@ -8630,12 +8728,12 @@ function ConsistencyView({data}){
                 <DifficultyDiamond color={dcol(r.difficulty)} size={14}/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:14.5,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.name}</div>
-                  <div style={{fontSize:12,color:C.muted,marginTop:2}}>{r.totalRuns} runs · {r.improving?"each one faster":`${fmtSecs(r.avgDevMs)} from your average`}</div>
+                  <div style={{fontSize:12,color:C.muted,marginTop:2}}>{r.totalRuns} runs · {r.improving?"each one faster":`${fmtSecs(r.avgDevMs)} off your typical time`}</div>
                 </div>
                 <div style={{textAlign:"right"}}><div style={{fontSize:19,fontWeight:800,lineHeight:1}}>{r.score}</div><div style={{fontSize:11,fontWeight:600,color:C.muted,marginTop:3}}>{r.label}</div></div>
                 {chev(open?180:0,C.mutedL)}
               </button>
-{open&&<div style={{padding:"0 14px 14px"}}><ConsistencyRunList res={r}/></div>}
+{open&&<div style={{padding:"0 14px 14px"}}><TimeRunList res={r}/></div>}
             </div>
           );})}
         </div>
@@ -8659,7 +8757,7 @@ function ConsistencyView({data}){
       <button className="tap" onClick={()=>setHow(v=>!v)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"calc(100% - 32px)",margin:"14px 16px 0",background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px",fontSize:14,fontWeight:700,color:C.text,textAlign:"left"}}>How it works{chev(how?180:0,C.muted)}</button>
       {how&&(
         <div style={{margin:"8px 16px 0",background:C.surface,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px"}}>
-          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we take the average time of your last 5 runs and see how far each run lands from it. The closer your runs bunch together, the higher your score. If your last 3 runs each get clearly faster, that stage scores 100. A run that's over 10% slower than your usual is left out as a mistake. Runs are compared in the same conditions where we can, using the weather at the stage on the day you rode (dry, or damp and wet together). A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
+          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we look at your past 5 runs, wet or dry. Your typical time is the middle one, the 3rd fastest. Faster runs cost you nothing. The further your slower runs are from your typical time, the lower your score. If your last 3 runs each get clearly faster, that stage scores 100. A run over 10% slower than typical is left out as a mistake. A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6}}>
             {[["90+","Locked in"],["75+","Solid"],["55+","Variable"],["<55","Scattered"]].map(([n,l])=>(
               <div key={l} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"8px 2px",textAlign:"center",fontSize:10.5,color:C.muted,fontWeight:500}}><div style={{fontSize:14,fontWeight:800,color:C.text,marginBottom:2}}>{n}</div>{l}</div>
@@ -8674,7 +8772,7 @@ function ConsistencyView({data}){
 function StatisticsScreen({stages,courses,user,onBack,crCount,courseCRCount,stagesRiddenCount,coursesCompleteCount,courseCRList}){
   const [view,setView]=useState('hub');
   const [expandedCRCourse,setExpandedCRCourse]=useState(null);
-  const titles={hub:"Statistics",stages:"Stages",courses:"Courses",fastest:"Stage records",records:"Course Records",myStages:"Your Stages",myCourses:"Your Courses",consistency:"Consistency",improvement:"Improvement",fatigue:"Fatigue"};
+  const titles={hub:"Statistics",stages:"Stages",courses:"Courses",fastest:"Stage records",records:"Course Records",myStages:"Your Stages",myCourses:"Your Courses",consistency:"Time consistency",improvement:"Improvement",fatigue:"Fatigue"};
   const [myRuns,setMyRuns]=useState(null);
 const runCond=useRunConditions(stages,myRuns);const wetDays=runCond.wet;
   const [consistencySort,setConsistencySort]=useState('most');
@@ -8701,7 +8799,7 @@ const dryByStage=useMemo(()=>{if(!runsByStage)return null;const o={};Object.keys
     const rows=[];
     Object.keys(byStage).forEach(id=>{
       const stage=stages.find(s=>String(s.id)===String(id));
-const res=consistencyFromRunsC(byStage[id],runCond.kinds);
+const res=timeConsistency(byStage[id],runCond.kinds);
       if(!stage||!res||res.tooShort)return;if(res.notYet){unscored.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',have:res.have});return;}
       rows.push({id:stage.id,name:stage.name,difficulty:stage.difficulty||'blue',...res});
     });
@@ -8802,7 +8900,7 @@ const res=consistencyFromRunsC(byStage[id],runCond.kinds);
         {view==='hub'&&(
           <div style={{padding:"0 16px 32px"}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginTop:12}}>
-              <InsightHubTile onClick={()=>setView('consistency')} title="Consistency" ring={consistency&&consistency.overall!==null?<ConsistencyRing score={consistency.overall} size={54}/>:<div style={{width:54,height:54,borderRadius:"50%",border:"5px solid #E6E6E6",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,fontWeight:800,color:C.mutedL,flexShrink:0}}>{consistency===null?"…":"—"}</div>}/>
+              <InsightHubTile onClick={()=>setView('consistency')} title="Time consistency" ring={consistency&&consistency.overall!==null?<ConsistencyRing score={consistency.overall} size={54}/>:<div style={{width:54,height:54,borderRadius:"50%",border:"5px solid #E6E6E6",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,fontWeight:800,color:C.mutedL,flexShrink:0}}>{consistency===null?"…":"—"}</div>}/>
               <ImprovementHubTile rows={impRows} onClick={()=>setView('improvement')}/>
               <FatigueHubTile model={fatModel} loading={!descents} onClick={()=>setView('fatigue')}/>
             </div>
