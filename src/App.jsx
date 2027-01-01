@@ -1795,8 +1795,26 @@ function TimeRunList({res,foot,share}){
       </div>
       {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
       {share}
+      {foot&&<TimeHow/>}
       {foot&&<div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:10}}>Conditions come from the weather at this stage on the day you rode.</div>}
     </>
+  );
+}
+function TimeHow(){
+  const [open,setOpen]=useState(false);
+  const steps=[["We look at your last 5 runs","Dry, damp or wet, they all count."],["We find your typical time","Put them fastest to slowest. It's the middle one."],["Slower than that? You lose points","The slower you are, the more you lose."],["Faster? You lose nothing","Going quicker never hurts your score."]];
+  return(
+    <div style={{marginTop:10,background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,overflow:"hidden"}}>
+      <button onClick={()=>setOpen(o=>!o)} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",padding:"13px 14px",background:"none",border:"none",fontSize:14,fontWeight:700,color:C.text}}>How it works<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2.4" strokeLinecap="round" style={{transform:open?"rotate(180deg)":"none"}}><path d="M6 9l6 6 6-6"/></svg></button>
+      {open&&<div style={{padding:"0 14px 14px"}}>
+        {steps.map(([h,p],i)=>(
+          <div key={i} style={{display:"flex",gap:11,padding:"10px 0",borderTop:`1px solid ${C.border}`}}>
+            <div style={{width:26,height:26,flexShrink:0,borderRadius:"50%",border:`2px solid ${C.blue}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12.5,fontWeight:800,color:C.text}}>{i+1}</div>
+            <div><div style={{fontSize:14,fontWeight:700,color:C.text}}>{h}</div><div style={{fontSize:13,color:C.muted,marginTop:2,lineHeight:1.4}}>{p}</div></div>
+          </div>))}
+        <div style={{background:C.surface,borderRadius:10,padding:"10px 12px",fontSize:12.5,color:C.muted,lineHeight:1.5,marginTop:4}}><b style={{color:C.text}}>Two extras:</b> a really slow run (a crash or a stop) is left out. Get quicker 3 runs in a row and you score 100.</div>
+      </div>}
+    </div>
   );
 }
 function TimeConsistencyCard({runs,cond,stage}){
@@ -8754,17 +8772,7 @@ function ConsistencyView({data}){
           ))}
         </div>
       </>}
-      <button className="tap" onClick={()=>setHow(v=>!v)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"calc(100% - 32px)",margin:"14px 16px 0",background:"#fff",border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px",fontSize:14,fontWeight:700,color:C.text,textAlign:"left"}}>How it works{chev(how?180:0,C.muted)}</button>
-      {how&&(
-        <div style={{margin:"8px 16px 0",background:C.surface,border:`1px solid ${C.border}`,borderRadius:14,padding:"14px 16px"}}>
-          <div style={{fontSize:13,color:"#4A4A4A",lineHeight:1.5,marginBottom:12}}>On each stage we look at your past 5 runs, wet or dry. Your typical time is the middle one, the 3rd fastest. Faster runs cost you nothing. The further your slower runs are from your typical time, the lower your score. If your last 3 runs each get clearly faster, that stage scores 100. A run over 10% slower than typical is left out as a mistake. A stage needs 5 runs, and to be over 30 seconds, to be scored.</div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6}}>
-            {[["90+","Locked in"],["75+","Solid"],["55+","Variable"],["<55","Scattered"]].map(([n,l])=>(
-              <div key={l} style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,padding:"8px 2px",textAlign:"center",fontSize:10.5,color:C.muted,fontWeight:500}}><div style={{fontSize:14,fontWeight:800,color:C.text,marginBottom:2}}>{n}</div>{l}</div>
-            ))}
-          </div>
-        </div>
-      )}
+      <div style={{margin:"4px 16px 0"}}><TimeHow/></div>
     </div>
   );
 }
