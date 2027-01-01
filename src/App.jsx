@@ -1747,12 +1747,12 @@ function timeConsistency(runs,kinds){
   if(sorted.length<CONS_RUNS)return{notYet:true,have:sorted.length};
   const lastRuns=sorted.slice(-CONS_RUNS),last=lastRuns.map(r=>r.time_ms);
   const typical=medianOf(last); // the 3rd fastest of the 5
-  const out=last.map(t=>t>typical*1.1); // a run over 10% slower is a mistake, left out
+  const out=last.map(t=>t>typical*1.25); // a run over 25% slower is a crash or a stop, left out
   const kept=last.filter((t,i)=>!out[i]);
   const avgDevMs=kept.reduce((a,t)=>a+Math.max(0,t-typical),0)/kept.length; // faster runs cost nothing
   const m=kept.length;
   const improving=m>=3&&kept[m-3]-kept[m-2]>=300&&kept[m-2]-kept[m-1]>=300;
-  const score=improving?100:Math.round(consistencyPctScore(avgDevMs/typical*100));
+  const score=improving?100:Math.round(consistencyPctScore(avgDevMs/typical*50));
   return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,avgGapMs:avgDevMs,typical,best:Math.min(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:(kinds&&kinds.get(r.created_at))||null,at:r.created_at})),totalRuns:runs.length,dropped:last.length-m};
 }
 // How one run compares with your typical time: words and colours
@@ -1793,7 +1793,7 @@ function TimeRunList({res,foot,share}){
           );
         })}
       </div>
-      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
+      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 25% slower than usual.</div>}
       {share}
       {foot&&<TimeHow/>}
       {foot&&<div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:10}}>Conditions come from the weather at this stage on the day you rode.</div>}
