@@ -1747,12 +1747,12 @@ function timeConsistency(runs,kinds){
   if(sorted.length<CONS_RUNS)return{notYet:true,have:sorted.length};
   const lastRuns=sorted.slice(-CONS_RUNS),last=lastRuns.map(r=>r.time_ms);
   const typical=medianOf(last); // the 3rd fastest of the 5
-  const out=last.map(t=>t>typical*1.1); // a run over 10% slower is a mistake, left out
+  const out=last.map(t=>t>typical*1.25); // a run over 25% slower is a crash or a stop, left out
   const kept=last.filter((t,i)=>!out[i]);
   const avgDevMs=kept.reduce((a,t)=>a+Math.max(0,t-typical),0)/kept.length; // faster runs cost nothing
   const m=kept.length;
   const improving=m>=3&&kept[m-3]-kept[m-2]>=300&&kept[m-2]-kept[m-1]>=300;
-  const score=improving?100:Math.round(consistencyPctScore(avgDevMs/typical*100));
+  const score=improving?100:Math.round(consistencyPctScore(avgDevMs/typical*50));
   return{score,label:improving?"Getting faster":consistencyLabel(score),improving,avgDevMs,avgGapMs:avgDevMs,typical,best:Math.min(...kept),runs:lastRuns.map((r,i)=>({t:last[i],out:out[i],k:(kinds&&kinds.get(r.created_at))||null,at:r.created_at})),totalRuns:runs.length,dropped:last.length-m};
 }
 // How one run compares with your typical time: words and colours
@@ -1793,7 +1793,7 @@ function TimeRunList({res,foot,share}){
           );
         })}
       </div>
-      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 10% slower than usual.</div>}
+      {res.dropped>0&&<div style={{fontSize:11,color:"#9A9A98",lineHeight:1.4,marginTop:8}}>Left out: more than 25% slower than usual.</div>}
       {share}
       {foot&&<TimeHow/>}
       {foot&&<div style={{fontSize:12,color:C.muted,lineHeight:1.45,marginTop:10}}>Conditions come from the weather at this stage on the day you rode.</div>}
@@ -2492,9 +2492,13 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const pool=((all&&all.length?all:lb)||[]).filter(e=>e.user_id!==myId);
   const target=mode==="lb"?(lbSel===null?null:(lbSel===undefined?pool[0]||null:pool.find(e=>e.user_id===lbSel)||null)):null;
   const targetId=target?target.user_id:null;
-  const youRun=mode==="lb"?pbRun:latest;
+  const [youSel,setYouSel]=useState({});         // the run you picked for the top row, per tab
+  const [ed,setEd]=useState("b");                // which row the list changes: "a" = top, "b" = bottom
+  const youDef=mode==="lb"?pbRun:latest;
+  const youRun=(youSel[mode]&&runs.find(a=>a.created_at===youSel[mode]))||youDef;
   const estYou=!!(youRun&&youRun.ranked===false);
-  const selRun=mode==="me"&&runSel?runs.find(a=>a.created_at===runSel)||null:null;
+  const picked=runs.find(a=>a.created_at===runSel&&a!==youRun);
+  const selRun=mode==="me"&&have?picked||(pbRun!==youRun?pbRun:[...runs].reverse().find(a=>a!==youRun)||null):null;
   const ownTimes=have?[youRun.time_ms,...(selRun?[selRun.time_ms]:[])]:[];
   const ownKey=ownTimes.join(",");
 
@@ -2551,13 +2555,13 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const color=estYou&&delta!==null?"#92400E":delta===null?C.blue:level?C.muted:ahead?C.green:C.red;
   const ringText=estYou&&delta!==null&&!level?"≈"+(Math.abs(delta)/1000).toFixed(1):delta===null?`${Math.floor(youTime/60000)}:${String(Math.floor((youTime%60000)/1000)).padStart(2,"0")}`:level?"0.00":(ahead?"+":"-")+fmtDelta(delta);
   const ringFrac=delta===null||level?0:Math.abs(delta)/otherTime/0.10;
+  const vsName=selRun?(selRun===pbRun?"your PB":`your ${runLabel(selRun)} run`):"";
   const sub=mode==="me"
-    ?(selRun?(selRun===pbRun?"vs your PB":`vs your ${runLabel(selRun)} run`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
+    ?(selRun?(youRun===latest?`vs ${vsName}`:`${runLabel(youRun)} vs ${vsName}`):`Latest run · ${runLabel(latest)} · ${formatTime(latest.time_ms)}`)
     :(target?`vs ${String(target.name).split(" ")[0]}`:`Personal best · ${formatTime(pbRun.time_ms)}`);
-
   const ownReady=!!(ownTr&&ownTr.key===ownKey);
   const riderReady=mode!=="lb"||!target||!!(riderTr&&riderTr.id===targetId);
-  const mineSrc=ownReady?(ownTr.map[youTime]?{t:youTime,p:ownTr.map[youTime]}:(mode==="lb"&&ownTr.fb?{t:ownTr.fb.time_ms,p:ownTr.fb.points,fb:true}:null)):null;
+  const mineSrc=ownReady?(ownTr.map[youTime]?{t:youTime,p:ownTr.map[youTime]}:(mode==="lb"&&!youSel.lb&&ownTr.fb?{t:ownTr.fb.time_ms,p:ownTr.fb.points,fb:true}:null)):null;
   const mineProf=mineSrc?traceProfile(mineSrc.p):null;
   let theirProf=null;
   if(ownReady&&riderReady){
@@ -2567,7 +2571,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
   const note=t=><div style={{fontSize:12,color:C.muted,marginTop:14,padding:"10px 12px",background:"#fff",border:`1px solid ${C.border}`,borderRadius:10,lineHeight:1.5}}>{t}</div>;
   let chart;
   if(!ownReady||!riderReady)chart=<div style={{fontSize:12,color:C.mutedL,marginTop:14}}>Loading speed data…</div>;
-  else if(!mineProf)chart=note(mode==="me"?"No speed data was saved for this run. Runs you record from now on will have it.":"No speed data saved for your best run yet. Beat it to record one.");
+  else if(!mineProf)chart=note("No speed data was saved for this run. Runs you record from now on will have it.");
   else chart=<>
     <RunStackCharts mine={mineProf} theirs={theirProf} name={shortName} units={units} heightUnit={heightUnit} terrain={terrain||null}/>
     {mineSrc&&mineSrc.fb&&note(`Your best time here is from before speed data was saved, so the chart uses your ${formatTime(mineSrc.t)} run.`)}{mode==="lb"&&theirProf&&riderTr&&riderTr.fb&&note(`${target.name}'s best time is from before speed data was saved, so the chart uses their ${formatTime(riderTr.time_ms)} run.`)}{otherTime!==null&&!theirProf&&note(mode==="me"?"No speed data was saved for that run, so only yours is shown.":`No speed data for ${target.name}'s best run yet, so only yours is shown.`)}
@@ -2584,7 +2588,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
         date:new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'}),
         headline:level?`Level with ${first}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${first}`,
         tone:level?"level":ahead?"ahead":"behind",
-        youLabel:mode==="lb"?"You":`You · ${new Date(latest.created_at).toDateString()===new Date().toDateString()?"today":runLabel(latest)}`,
+        youLabel:mode==="lb"?"You":`You · ${new Date(youRun.created_at).toDateString()===new Date().toDateString()?"today":runLabel(youRun)}`,
         otherLabel:mode==="lb"?target.name:(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`),
         youTime:formatTime(youTime),otherTime:formatTime(otherTime),
         gapTitle:mode==="lb"?target.name:(selRun===pbRun?"your PB":`your ${runLabel(selRun)} run`),
@@ -2595,7 +2599,7 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
     }catch(e){console.log('share failed',e);}
     setSharing(false);
   };
-  const others=runs.slice().reverse().filter(a=>a!==latest&&a!==pbRun);
+  const others=runs.slice().reverse().filter(a=>a!==pbRun);
   const scrollBox=(count,children)=>(
     <div style={{position:"relative",marginTop:8}}>
       <div style={{maxHeight:5*52-6,overflowY:"auto",scrollSnapType:"y mandatory",scrollbarWidth:"none",WebkitOverflowScrolling:"touch"}}>{children}</div>
@@ -2603,49 +2607,63 @@ function StageTimeDeltaCard({stage,lb,all,myAttempts,user,units,heightUnit}){
     </div>
   );
   const hdr=(t,right)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginTop:14}}><span style={{fontSize:10,fontWeight:600,color:C.muted,letterSpacing:0.8}}>{t}</span>{right&&<span style={{fontSize:11,color:C.muted}}>{right}</span>}</div>;
-  const toggleRun=a=>setRunSel(runSel===a.created_at?null:a.created_at);
+  const pickRun=a=>{
+    if(ed==="a"){ // picking the run that is on the other row swaps them
+      setYouSel(p=>({...p,[mode]:a.created_at}));
+      if(mode==="me"&&a===selRun)setRunSel(youRun.created_at);
+    }else{
+      if(a===youRun&&selRun)setYouSel(p=>({...p,me:selRun.created_at}));
+      setRunSel(a.created_at);
+    }
+  };
+  const chosen=ed==="a"?youRun:selRun;
   let picker;
-  if(mode==="me"){
+  if(mode==="me"||(ed==="a"&&runs.length>1)){
     picker=<>
-      {!pbIsLatest&&<>{hdr("PERSONAL BEST")}<div style={{marginTop:8}}><DeltaPickRow pb title={`Personal best · ${runLabel(pbRun)}`} time={formatTime(pbRun.time_ms)} on={runSel===pbRun.created_at} onClick={()=>toggleRun(pbRun)}/></div></>}
-      {others.length>0&&<>{hdr("OTHER RUNS · NEWEST FIRST",others.length)}{scrollBox(others.length,others.map(a=><DeltaPickRow key={a.created_at} est={a.ranked===false} title={`Your run · ${runLabel(a)}`} time={formatTime(a.time_ms)} on={runSel===a.created_at} onClick={()=>toggleRun(a)}/>))}</>}
+      {runs.length>1&&<>{hdr(ed==="a"?"CHANGE YOUR RUN":"COMPARE AGAINST")}<div style={{marginTop:8}}><DeltaPickRow pb title={`Personal best · ${runLabel(pbRun)}`} time={formatTime(pbRun.time_ms)} on={chosen===pbRun} onClick={()=>pickRun(pbRun)}/></div></>}
+      {runs.length>1&&others.length>0&&<>{hdr("OTHER RUNS · NEWEST FIRST",others.length)}{scrollBox(others.length,others.map(a=><DeltaPickRow key={a.created_at} est={a.ranked===false} title={`Your run · ${runLabel(a)}`} time={formatTime(a.time_ms)} on={chosen===a} onClick={()=>pickRun(a)}/>))}</>}
     </>;
   }else if(pool.length===0){
     picker=<div style={{fontSize:12,color:C.muted,marginTop:14,lineHeight:1.45}}>No other riders have a time on this stage yet.</div>;
   }else{
-    picker=<>{hdr("COMPARE WITH",`${pool.length} rider${pool.length===1?"":"s"}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id===targetId?null:e.user_id)}/>))}</>;
+    picker=<>{hdr("COMPARE WITH",`${pool.length} rider${pool.length===1?"":"s"}`)}{scrollBox(pool.length,pool.map(e=><DeltaPickRow key={e.user_id} title={e.name} pos={`P${e.pos}`} time={formatTime(e.time)} on={e.user_id===targetId} onClick={()=>setLbSel(e.user_id)}/>))}</>;
   }
   const headline=delta===null
     ?<div style={{fontSize:18,fontWeight:800,color:C.text,marginTop:14}}>{mode==="me"?`Latest run · ${runLabel(latest)}${pbIsLatest?" · PB":""}`:"Your personal best"} · {formatTime(youTime)}</div>
     :<div style={{fontSize:18,fontWeight:800,color,marginTop:14}}>{level?`Level with ${phrase}`:`${fmtDelta(delta)}s ${ahead?"ahead of":"behind"} ${phrase}`}</div>;
-  const onlyRun=mode==="me"&&pbIsLatest&&others.length===0;
+  const onlyRun=mode==="me"&&runs.length===1;
   const vsCard=(()=>{
     const canShare=delta!==null&&mineProf&&theirProf&&!estYou;
-    const youTag=mode==="lb"?"PB":`Latest · ${runLabel(latest)}${pbIsLatest?" · PB":""}${estYou&&mode==="me"?" · est.":""}`;
+    const tagOf=a=>a===latest?`Latest · ${runLabel(a)}${a===pbRun?" · PB":""}`:a===pbRun?`PB · ${runLabel(a)}`:runLabel(a);
+    const youTag=(mode==="lb"&&!youSel.lb?"PB":tagOf(youRun))+(estYou?" · est.":"");
     const otherName=mode==="lb"?(target?target.name:""):(selRun?(selRun===pbRun?"Your PB":`Your ${runLabel(selRun)} run`):"");
-    const row=(col,name,tag,time)=>(
-      <div style={{display:"flex",alignItems:"center",gap:10,height:34}}>
-        <span style={{width:22,height:5,borderRadius:3,background:col,flexShrink:0}}/>
-        <span style={{flex:1,minWidth:0,fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}{tag&&<span style={{fontSize:12.5,fontWeight:500,color:C.muted,marginLeft:5}}>{tag}</span>}</span>
-        <span style={{fontSize:17,fontWeight:800,letterSpacing:-0.3,color:C.text}}>{formatTime(time)}</span>
-      </div>
+    const row=(k,col,name,tag,time)=>(
+      <button className="tap" onClick={()=>setEd(k)} style={{width:"100%",display:"flex",alignItems:"center",gap:8,height:40,padding:"0 7px",borderRadius:10,border:"1.5px solid #E2E2DE",background:ed===k?C.surface:"#fff",textAlign:"left"}}>
+        <span style={{width:20,height:5,borderRadius:3,background:col,flexShrink:0}}/>
+        <span style={{flex:1,minWidth:0,fontSize:14,fontWeight:600,color:C.text,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{name}{tag&&<span style={{fontSize:12,fontWeight:500,color:C.muted,marginLeft:5}}>{tag}</span>}</span>
+        <span style={{fontSize:16,fontWeight:800,letterSpacing:-0.3,color:C.text}}>{formatTime(time)}</span>
+        <span style={{fontSize:10,color:C.muted}}>▾</span>
+      </button>
     );
     return(
-      <div style={{marginTop:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 14px"}}>
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:32,marginBottom:8}}>
+      <div style={{marginTop:12,background:"#fff",border:`1px solid ${C.border}`,borderRadius:12,padding:"12px 10px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:32,margin:"0 4px 8px"}}>
           {delta===null
-            ?<div style={{fontSize:12,color:C.muted,lineHeight:1.4}}>{onlyRun?"Your only run on this stage so far.":"Tap a time below to compare it. Tap it again to clear."}</div>
+            ?<div style={{fontSize:12,color:C.muted,lineHeight:1.4}}>{onlyRun?"Your only run on this stage so far.":"No one to compare with yet."}</div>
             :<div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4,lineHeight:1,color}}>{level?"Level":<>{estYou?"≈"+(Math.abs(delta)/1000).toFixed(1):fmtDelta(delta)}<span style={{fontSize:13,fontWeight:700,letterSpacing:0,marginLeft:3}}>s {ahead?"ahead":"behind"}</span></>}</div>}
           {canShare&&<button className="tap" disabled={sharing} onClick={shareDelta} style={{flexShrink:0,height:32,display:"flex",alignItems:"center",gap:6,padding:"0 11px",background:"rgba(250,250,248,0.95)",border:"1.5px solid #E2E2DE",borderRadius:11,color:C.text,fontSize:12.5,fontWeight:700}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={C.blue} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>{sharing?"Making…":"Share"}</button>}
         </div>
-        {row(C.blue,"You",youTag,youTime)}
-        {delta!==null&&row("#1A1A1A",otherName,mode==="lb"&&target?`P${target.pos}`:"",otherTime)}
+        {row("a",C.blue,"You",youTag,youTime)}
+        {delta!==null&&<>
+          <div style={{display:"flex",alignItems:"center",gap:8,margin:"4px 5px",fontSize:11,fontWeight:800,color:C.muted,letterSpacing:0.8}}><span style={{flex:1,height:1,background:C.border}}/>VS<span style={{flex:1,height:1,background:C.border}}/></div>
+          {row("b","#1A1A1A",otherName,mode==="lb"&&target?`P${target.pos}`:"",otherTime)}
+        </>}
       </div>
     );
   })();
   const blurb=delta===null
-    ?onlyRun?"Your only run on this stage so far.":`Tap a time below to compare it with ${mode==="me"?"this run":"your best"}. Tap it again to clear.`
-    :mode==="me"?`Your latest run compared with ${phrase}.`:`Your personal best compared with ${target.name}'s fastest time on this stage.`;
+    ?onlyRun?"Your only run on this stage so far.":"Nothing to compare with yet."
+    :mode==="me"?`Your ${youRun===latest?"latest run":youRun===pbRun?"PB":`${runLabel(youRun)} run`} compared with ${phrase}.`:`Your ${youRun===pbRun?"personal best":`${runLabel(youRun)} run`} compared with ${target.name}'s fastest time on this stage.`;
   return(
     <div style={{margin:"16px 16px 0",background:C.surface,borderRadius:14,border:`1px solid ${C.border}`,overflow:"hidden"}}>
       <button className="tap" onClick={()=>setOpen(o=>!o)} style={{width:"100%",display:"flex",alignItems:"center",gap:14,padding:"14px 16px",background:"none",border:"none",textAlign:"left"}}>
