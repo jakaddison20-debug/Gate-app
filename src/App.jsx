@@ -3204,7 +3204,7 @@ function StageLeaderboardCard({lb,rank,user,stage,period="all",onPeriod,cat="all
       {open&&(
         <div style={{padding:"14px 14px 8px",borderTop:`1px solid ${C.border}`,background:"#fff"}}>
           {!netOk&&<div style={{display:"flex",alignItems:"center",gap:6,fontSize:11.5,color:C.muted,lineHeight:1.35,marginBottom:8}}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={C.muted} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>{savedAtText()?`Saved on your phone at ${savedAtText()}`:"Saved on your phone"} · new times show when you're back online</div>}
-          {onPeriod&&<div style={{marginBottom:8}}><LbSeg full value={period} onChange={onPeriod} options={[{val:"all",label:"All time"},{val:"year",label:"Past year"},{val:"2m",label:"Past 2 months"}]}/></div>}
+          {onPeriod&&<div style={{marginBottom:8}}><LbSeg full value={period} onChange={onPeriod} options={[{val:"all",label:"All time"},{val:"year",label:"This year"},{val:"quarter",label:"This quarter"}]}/></div>}
           <div style={{display:"flex",alignItems:"center",justifyContent:onCat?"space-between":"flex-end",marginBottom:onCat?12:10}}>
             {onCat&&<LbSeg value={cat} onChange={onCat} options={[{val:"all",label:"All"},{val:"men",label:"Men"},{val:"women",label:"Women"}]}/>}
             <div style={{fontSize:11,color:C.muted,background:C.surface,borderRadius:6,padding:"3px 8px",border:`1px solid ${C.border}`}}>Free · Top 10</div>
@@ -3716,7 +3716,7 @@ const myEntry=lb.find(e=>user&&e.user_id===user.id);
 const lbFiltered=lbPeriod!=="all"||lbCat!=="all";
 let lbView={lb,rank};
 if(lbFiltered){
-  const cutoff=lbPeriod==="year"?Date.now()-365*86400000:lbPeriod==="2m"?Date.now()-61*86400000:0;
+  const cutoff=lbPeriod==="year"?new Date(new Date().getFullYear(),0,1).getTime():lbPeriod==="quarter"?new Date(new Date().getFullYear(),Math.floor(new Date().getMonth()/3)*3,1).getTime():0;
   const seenV={};
   const bestV=lbRaw.filter(t=>{
     if(cutoff&&new Date(t.created_at).getTime()<cutoff)return false;
